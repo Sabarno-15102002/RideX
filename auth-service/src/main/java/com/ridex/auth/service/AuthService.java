@@ -2,6 +2,7 @@ package com.ridex.auth.service;
 
 import java.util.UUID;
 
+import com.ridex.auth.dto.request.DriverRegisterRequest;
 import com.ridex.auth.dto.request.LoginRequest;
 import com.ridex.auth.dto.request.RegisterRequest;
 import com.ridex.auth.dto.response.LoginResponse;
@@ -15,5 +16,6 @@ public interface AuthService {
     RefreshTokenResponse refresh(String rawRefreshToken);
     void logout(String rawRefreshToken);
     void logoutAll(UUID userId);
+    RegisterResponse registerDriver(DriverRegisterRequest request);
 
 }

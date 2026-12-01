@@ -1,0 +1,15 @@
+jwt:
+  secret: driver-service-test-secret-key-must-be-at-least-32-bytes
+
+security:
+  internal-service:
+    token: driver-service-test-internal-token-at-least-32-bytes
+
+storage:
+  minio:
+    endpoint: http://localhost:9000
+    public-endpoint: http://localhost:9000
+    access-key: minioadmin
+    secret-key: minioadmin
+    bucket: ridex-driver-documents-test
+    presigned-url-expiry-seconds: 600

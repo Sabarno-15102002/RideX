@@ -1,0 +1,6 @@
+jwt:
+  secret: ridex-matching-test-jwt-secret-2026-only-not-for-production
+
+security:
+  internal-service:
+    token: ridex-matching-test-internal-token

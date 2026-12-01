@@ -25,7 +25,7 @@ spring:
 
       key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
-      
+
       properties:
         spring.json.trusted.packages: "com.ridex.driver.event"
   data:
@@ -40,33 +40,37 @@ spring:
       time-to-live: 10m
       cache-null-values: false
       key-prefix: "ridex:"
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
 
 server:
   port: ${SERVER_PORT:8083}
 
 management:
-    endpoints:
-        web:
-            exposure:
-                include: "*"
-    metrics:
-        distribution:
-            percentiles-histogram:
-                http.server.requests: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  tracing:
+    sampling:
+      probability: 1.0
+  opentelemetry:
     tracing:
-        sampling:
-            probability: 1.0
-    opentelemetry:
-        tracing:
-            export:
-                otlp:
-                    endpoint: http://tempo:4318/v1/traces
-    otlp:
-        metrics:
-            export:
-                enabled: false
+      export:
+        otlp:
+          endpoint: http://tempo:4318/v1/traces
+  otlp:
+    metrics:
+      export:
+        enabled: false
 jwt:
-  secret: ${JWT_SECRET:change-this-secret-key-to-a-long-random-value}
+  secret: ${JWT_SECRET}
   expiration-ms: ${JWT_EXPIRATION_MS:900000}
 
 ridex:
@@ -76,3 +80,17 @@ ridex:
 logging:
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [correlationId=%X{correlationId}] %logger{36} - %msg%n"
+
+security:
+  internal-service:
+    token: ${INTERNAL_SERVICE_TOKEN}
+
+storage:
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    public-endpoint: ${MINIO_PUBLIC_ENDPOINT:http://localhost:9000}
+    region: ${MINIO_REGION:us-east-1}
+    access-key: ${MINIO_ACCESS_KEY}
+    secret-key: ${MINIO_SECRET_KEY}
+    bucket: ${MINIO_BUCKET:ridex-driver-documents}
+    presigned-url-expiry-seconds: 600

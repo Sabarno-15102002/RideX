@@ -1,3 +1,4 @@
+
 package com.ridex.driver.controller;
 
 import java.util.UUID;
@@ -13,15 +14,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.ridex.driver.config.SecurityUtils;
-import com.ridex.driver.dto.request.DriverOnboardingRequest;
 import com.ridex.driver.dto.request.UpdateDriverRequest;
 import com.ridex.driver.dto.request.UpdateDriverStatusRequest;
 import com.ridex.driver.dto.request.UpdateVehicleRequest;
 import com.ridex.driver.dto.response.DriverResponse;
 import com.ridex.driver.dto.response.VehicleResponse;
-import com.ridex.driver.service.DriverOnboardingService;
 import com.ridex.driver.service.DriverService;
 import com.ridex.driver.service.DriverTripService;
+
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
@@ -30,109 +30,110 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class DriverController {
 
-        private final DriverOnboardingService driverOnboardingService;
         private final DriverService driverService;
         private final DriverTripService driverTripService;
 
-        @PutMapping("/{driverId}/onboarding")
-        public ResponseEntity<Void> onboardDriver(
-                        @PathVariable UUID driverId,
-                        @Valid @RequestBody DriverOnboardingRequest request) {
-
-                driverOnboardingService.onboard(driverId, request);
-
-                return ResponseEntity.noContent().build();
-        }
-
         @GetMapping("/me")
         public ResponseEntity<DriverResponse> getDriver() {
+
                 UUID userId = SecurityUtils.getCurrentUserId();
+
                 return ResponseEntity.ok(
                                 driverService.getDriver(userId));
         }
 
-        @PatchMapping("/{driverId}/status")
+        @PatchMapping("/me/status")
         public ResponseEntity<DriverResponse> updateStatus(
-                        @PathVariable UUID driverId,
                         @Valid @RequestBody UpdateDriverStatusRequest request) {
 
+                UUID userId = SecurityUtils.getCurrentUserId();
+
                 return ResponseEntity.ok(
-                                driverService.updateStatus(
-                                                driverId,
+                                driverService.updateMyStatus(
+                                                userId,
                                                 request.status()));
         }
 
         @PutMapping("/me")
         public ResponseEntity<DriverResponse> updateMyProfile(
-            @Valid @RequestBody UpdateDriverRequest request
-        ) {
+                        @Valid @RequestBody UpdateDriverRequest request) {
+
+                UUID userId = SecurityUtils.getCurrentUserId();
 
                 return ResponseEntity.ok(
-                        driverService.updateMyProfile(
-                                SecurityUtils.getCurrentUserId(),
-                                request
-                        )
-                );
+                                driverService.updateMyProfile(userId, request));
         }
 
-        @GetMapping("/{driverId}/vehicle")
-        public ResponseEntity<VehicleResponse> getVehicle(
-                        @PathVariable UUID driverId) {
+        @GetMapping("/me/vehicle")
+        public ResponseEntity<VehicleResponse> getVehicle() {
+
+                UUID userId = SecurityUtils.getCurrentUserId();
 
                 return ResponseEntity.ok(
-                                driverService.getVehicle(driverId));
+                                driverService.getMyVehicle(userId));
         }
 
-        @PutMapping("/{driverId}/vehicle")
+        @PutMapping("/me/vehicle")
         public ResponseEntity<VehicleResponse> updateVehicle(
-                        @PathVariable UUID driverId,
                         @Valid @RequestBody UpdateVehicleRequest request) {
 
+                UUID userId = SecurityUtils.getCurrentUserId();
+
                 return ResponseEntity.ok(
-                                driverService.updateVehicle(driverId, request));
+                                driverService.updateMyVehicle(userId, request));
         }
 
         @PostMapping("/me/trips/{tripId}/accept")
-        public ResponseEntity<Void> acceptTrip(@PathVariable UUID tripId) {
+        public ResponseEntity<Void> acceptTrip(
+                        @PathVariable UUID tripId) {
 
-                UUID userId = SecurityUtils.getCurrentUserId();
-                driverTripService.acceptTrip(userId, tripId);
+                driverTripService.acceptTrip(
+                                SecurityUtils.getCurrentUserId(),
+                                tripId);
 
                 return ResponseEntity.noContent().build();
         }
 
         @PostMapping("/me/trips/{tripId}/reject")
-        public ResponseEntity<Void> rejectTrip(@PathVariable UUID tripId) {
+        public ResponseEntity<Void> rejectTrip(
+                        @PathVariable UUID tripId) {
 
-                UUID userId = SecurityUtils.getCurrentUserId();
-                driverTripService.rejectTrip(userId, tripId);
+                driverTripService.rejectTrip(
+                                SecurityUtils.getCurrentUserId(),
+                                tripId);
 
                 return ResponseEntity.noContent().build();
         }
 
         @PostMapping("/me/trips/{tripId}/arrive")
-        public ResponseEntity<Void> arriveAtPickup(@PathVariable UUID tripId) {
-                UUID userId = SecurityUtils.getCurrentUserId();
-                
-                driverTripService.arriveAtPickup(userId, tripId);
-                
+        public ResponseEntity<Void> arriveAtPickup(
+                        @PathVariable UUID tripId) {
+
+                driverTripService.arriveAtPickup(
+                                SecurityUtils.getCurrentUserId(),
+                                tripId);
+
                 return ResponseEntity.noContent().build();
         }
-        
+
         @PostMapping("/me/trips/{tripId}/start")
-        public ResponseEntity<Void> startTrip(@PathVariable UUID tripId) {
-                
-                UUID userId = SecurityUtils.getCurrentUserId();
-                driverTripService.startTrip(userId, tripId);
-                
+        public ResponseEntity<Void> startTrip(
+                        @PathVariable UUID tripId) {
+
+                driverTripService.startTrip(
+                                SecurityUtils.getCurrentUserId(),
+                                tripId);
+
                 return ResponseEntity.noContent().build();
         }
-        
+
         @PostMapping("/me/trips/{tripId}/complete")
-        public ResponseEntity<Void> completeTrip(@PathVariable UUID tripId) {
-                
-                UUID userId = SecurityUtils.getCurrentUserId();
-                driverTripService.completeTrip(userId, tripId);
+        public ResponseEntity<Void> completeTrip(
+                        @PathVariable UUID tripId) {
+
+                driverTripService.completeTrip(
+                                SecurityUtils.getCurrentUserId(),
+                                tripId);
 
                 return ResponseEntity.noContent().build();
         }

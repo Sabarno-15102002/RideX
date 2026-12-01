@@ -12,35 +12,28 @@ import org.springframework.util.backoff.FixedBackOff;
 @Configuration
 public class KafkaErrorHandlerConfig {
 
-    @Bean
-    public DeadLetterPublishingRecoverer deadLetterPublishingRecoverer(
-            @Qualifier("dltKafkaTemplate")
-            KafkaTemplate<String, Object> kafkaTemplate
-    ) {
+        @Bean
+        public DeadLetterPublishingRecoverer deadLetterPublishingRecoverer(
+                        @Qualifier("dltKafkaTemplate") KafkaTemplate<String, Object> kafkaTemplate) {
 
-        return new DeadLetterPublishingRecoverer(
-                kafkaTemplate,
-                (record, exception) ->
-                        new TopicPartition(
-                                record.topic() + ".DLT",
-                                record.partition()
-                        )
-        );
-    }
+                return new DeadLetterPublishingRecoverer(
+                                kafkaTemplate,
+                                (record, exception) -> new TopicPartition(
+                                                record.topic() + ".DLT",
+                                                record.partition()));
+        }
 
-    @Bean
-    public DefaultErrorHandler kafkaErrorHandler(
-            DeadLetterPublishingRecoverer recoverer
-    ) {
+        @Bean
+        public DefaultErrorHandler kafkaErrorHandler(
+                        DeadLetterPublishingRecoverer recoverer) {
 
-        FixedBackOff backOff = new FixedBackOff(
-                1000L,  // 1 second
-                2L      // 2 retries
-        );
+                FixedBackOff backOff = new FixedBackOff(
+                                1000L, // 1 second
+                                2L // 2 retries
+                );
 
-        return new DefaultErrorHandler(
-                recoverer,
-                backOff
-        );
-    }
+                return new DefaultErrorHandler(
+                                recoverer,
+                                backOff);
+        }
 }

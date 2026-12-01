@@ -3,3 +3,4 @@
 /*.sh
 /*.txt
 .DS_Store
+.env

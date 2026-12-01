@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import com.ridex.driver.dto.response.ErrorResponse;
 
@@ -118,6 +119,60 @@ public class GlobalExceptionHandler {
                 return ResponseEntity
                                 .status(HttpStatus.INTERNAL_SERVER_ERROR)
                                 .body(errorResponse);
+        }
+
+        @ExceptionHandler(IllegalArgumentException.class)
+        public ResponseEntity<ErrorResponse> handleBadRequest(
+                        IllegalArgumentException ex,
+                        HttpServletRequest request) {
+
+                ErrorResponse response = new ErrorResponse(
+                                Instant.now(),
+                                HttpStatus.BAD_REQUEST.value(),
+                                "BAD_REQUEST",
+                                ex.getMessage(),
+                                request.getRequestURI(),
+                                request.getHeader("X-Correlation-Id"));
+
+                return ResponseEntity
+                                .status(HttpStatus.BAD_REQUEST)
+                                .body(response);
+        }
+
+        @ExceptionHandler(MaxUploadSizeExceededException.class)
+        public ResponseEntity<ErrorResponse> handleFileTooLarge(
+                        MaxUploadSizeExceededException ex,
+                        HttpServletRequest request) {
+
+                ErrorResponse response = new ErrorResponse(
+                                Instant.now(),
+                                HttpStatus.PAYLOAD_TOO_LARGE.value(),
+                                "FILE_TOO_LARGE",
+                                "Uploaded file exceeds the maximum allowed size",
+                                request.getRequestURI(),
+                                request.getHeader("X-Correlation-Id"));
+
+                return ResponseEntity
+                                .status(HttpStatus.PAYLOAD_TOO_LARGE)
+                                .body(response);
+        }
+
+        @ExceptionHandler(InvalidApplicationStateException.class)
+        public ResponseEntity<ErrorResponse> handleInvalidApplicationState(
+                        InvalidApplicationStateException ex,
+                        HttpServletRequest request) {
+
+                ErrorResponse response = new ErrorResponse(
+                                Instant.now(),
+                                HttpStatus.CONFLICT.value(),
+                                "INVALID_APPLICATION_STATE",
+                                ex.getMessage(),
+                                request.getRequestURI(),
+                                request.getHeader("X-Correlation-Id"));
+
+                return ResponseEntity
+                                .status(HttpStatus.CONFLICT)
+                                .body(response);
         }
 
 }

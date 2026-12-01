@@ -16,6 +16,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.ridex.auth.dto.request.DriverRegisterRequest;
 import com.ridex.auth.dto.request.LoginRequest;
 import com.ridex.auth.dto.request.RegisterRequest;
 import com.ridex.auth.dto.response.LoginResponse;
@@ -65,8 +66,6 @@ class AuthServiceImplTest {
         private AuthServiceImpl authService;
 
         private RegisterRequest riderRequest;
-        private RegisterRequest driverRequest;
-        private RegisterRequest adminRequest;
 
         @BeforeEach
         void setUp() {
@@ -74,22 +73,7 @@ class AuthServiceImplTest {
                                 "John Rider",
                                 "rider@example.com",
                                 "password123",
-                                "9876543210",
-                                UserRole.RIDER);
-
-                driverRequest = new RegisterRequest(
-                                "John Driver",
-                                "driver@example.com",
-                                "password123",
-                                "9876543211",
-                                UserRole.DRIVER);
-
-                adminRequest = new RegisterRequest(
-                                "John Admin",
-                                "admin@example.com",
-                                "password123",
-                                "9876543212",
-                                UserRole.ADMIN);
+                                "9876543210");
         }
 
         @Test
@@ -133,54 +117,6 @@ class AuthServiceImplTest {
         }
 
         @Test
-        void register_shouldSuccessfullyRegisterDriver() {
-
-                when(userRepository.existsByEmail(driverRequest.email()))
-                                .thenReturn(false);
-
-                when(userRepository.existsByPhone(driverRequest.phone()))
-                                .thenReturn(false);
-
-                when(passwordEncoder.encode(driverRequest.password()))
-                                .thenReturn("encoded-password");
-
-                RegisterResponse response = authService.register(driverRequest);
-
-                assertNotNull(response);
-                assertEquals("John Driver", response.name());
-                assertEquals("driver@example.com", response.email());
-                assertEquals(UserRole.DRIVER, response.role());
-
-                ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
-
-                verify(userRepository).save(userCaptor.capture());
-
-                User savedUser = userCaptor.getValue();
-
-                assertEquals(UserRole.DRIVER, savedUser.getRole());
-                assertEquals(UserStatus.ACTIVE, savedUser.getStatus());
-                assertEquals("encoded-password", savedUser.getPasswordHash());
-
-                verify(outboxEventService)
-                                .saveUserRegisteredEvent(any(UserRegisteredEvent.class));
-        }
-
-        @Test
-        void register_shouldRejectAdminRegistration() {
-
-                assertThrows(
-                                IllegalArgumentException.class,
-                                () -> authService.register(adminRequest));
-
-                verify(userRepository, never()).save(any(User.class));
-
-                verify(outboxEventService, never())
-                                .saveUserRegisteredEvent(any(UserRegisteredEvent.class));
-
-                verify(passwordEncoder, never()).encode(any());
-        }
-
-        @Test
         void register_shouldRejectDuplicateEmail() {
 
                 when(userRepository.existsByEmail(riderRequest.email()))
@@ -217,93 +153,6 @@ class AuthServiceImplTest {
                                 .saveUserRegisteredEvent(any(UserRegisteredEvent.class));
 
                 verify(passwordEncoder, never()).encode(any());
-        }
-
-        @Test
-        void register_shouldAllowRegistrationWithoutPhone() {
-
-                RegisterRequest request = new RegisterRequest(
-                                "Jane Rider",
-                                "jane@example.com",
-                                "password123",
-                                null,
-                                UserRole.RIDER);
-
-                when(userRepository.existsByEmail(request.email()))
-                                .thenReturn(false);
-
-                when(passwordEncoder.encode(request.password()))
-                                .thenReturn("encoded-password");
-
-                RegisterResponse response = authService.register(request);
-
-                assertNotNull(response);
-                assertEquals(UserRole.RIDER, response.role());
-
-                verify(userRepository, never()).existsByPhone(any());
-
-                ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
-
-                verify(userRepository).save(userCaptor.capture());
-
-                assertNull(userCaptor.getValue().getPhone());
-        }
-
-        @Test
-        void register_shouldPublishUserRegisteredEventWithCorrectRole() {
-
-                when(userRepository.existsByEmail(driverRequest.email()))
-                                .thenReturn(false);
-
-                when(userRepository.existsByPhone(driverRequest.phone()))
-                                .thenReturn(false);
-
-                when(passwordEncoder.encode(driverRequest.password()))
-                                .thenReturn("encoded-password");
-
-                authService.register(driverRequest);
-
-                ArgumentCaptor<UserRegisteredEvent> eventCaptor = ArgumentCaptor.forClass(UserRegisteredEvent.class);
-
-                verify(outboxEventService)
-                                .saveUserRegisteredEvent(eventCaptor.capture());
-
-                UserRegisteredEvent event = eventCaptor.getValue();
-
-                assertNotNull(event.eventId());
-                assertNotNull(event.userId());
-                assertEquals("John Driver", event.name());
-                assertEquals("DRIVER", event.role());
-                assertNotNull(event.registeredAt());
-        }
-
-        @Test
-        void register_shouldDefaultToRiderWhenRoleIsNull() {
-                RegisterRequest request = new RegisterRequest(
-                                "Jane Rider",
-                                "jane-default@example.com",
-                                "password123",
-                                null,
-                                null);
-
-                when(userRepository.existsByEmail(request.email()))
-                                .thenReturn(false);
-
-                when(passwordEncoder.encode(request.password()))
-                                .thenReturn("encoded-password");
-
-                RegisterResponse response = authService.register(request);
-
-                assertNotNull(response);
-                assertEquals(UserRole.RIDER, response.role());
-
-                ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
-
-                verify(userRepository).save(userCaptor.capture());
-
-                assertEquals(UserRole.RIDER, userCaptor.getValue().getRole());
-
-                verify(userRepository, never()).existsByPhone(any());
         }
 
         private User createActiveUser() {
@@ -563,4 +412,135 @@ class AuthServiceImplTest {
 
                 verify(refreshTokenService).revokeAll(userId);
         }
+
+        @Test
+        void registerDriver_shouldSuccessfullyRegisterDriverApplicant() {
+
+                DriverRegisterRequest request = new DriverRegisterRequest(
+                                "John Driver",
+                                "driver@example.com",
+                                "SecurePassword123!",
+                                "+919876543210");
+
+                when(userRepository.existsByEmail(request.email()))
+                                .thenReturn(false);
+
+                when(userRepository.existsByPhone(request.phone()))
+                                .thenReturn(false);
+
+                when(passwordEncoder.encode(request.password()))
+                                .thenReturn("encoded-password");
+
+                RegisterResponse response = authService.registerDriver(request);
+
+                assertNotNull(response);
+                assertEquals("John Driver", response.name());
+                assertEquals("driver@example.com", response.email());
+                assertEquals(UserRole.DRIVER_APPLICANT, response.role());
+
+                ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+
+                verify(userRepository).save(userCaptor.capture());
+
+                User savedUser = userCaptor.getValue();
+
+                assertNotNull(savedUser.getId());
+                assertEquals("John Driver", savedUser.getName());
+                assertEquals("driver@example.com", savedUser.getEmail());
+                assertEquals("+919876543210", savedUser.getPhone());
+                assertEquals("encoded-password", savedUser.getPasswordHash());
+                assertEquals(UserRole.DRIVER_APPLICANT, savedUser.getRole());
+                assertEquals(UserStatus.ACTIVE, savedUser.getStatus());
+
+                verify(passwordEncoder).encode(request.password());
+                verify(outboxEventService, never())
+                                .saveUserRegisteredEvent(any(UserRegisteredEvent.class));
+        }
+
+        @Test
+        void registerDriver_shouldRejectDuplicateEmail() {
+
+                DriverRegisterRequest request = new DriverRegisterRequest(
+                                "John Driver",
+                                "driver@example.com",
+                                "SecurePassword123!",
+                                "+919876543210");
+
+                when(userRepository.existsByEmail(request.email()))
+                                .thenReturn(true);
+
+                assertThrows(
+                                ResourceAlreadyExistsException.class,
+                                () -> authService.registerDriver(request));
+
+                verify(userRepository, never()).save(any(User.class));
+                verify(passwordEncoder, never()).encode(any());
+
+                verify(outboxEventService, never())
+                                .saveUserRegisteredEvent(any(UserRegisteredEvent.class));
+        }
+
+        @Test
+        void registerDriver_shouldRejectDuplicatePhone() {
+
+                DriverRegisterRequest request = new DriverRegisterRequest(
+                                "John Driver",
+                                "driver@example.com",
+                                "SecurePassword123!",
+                                "+919876543210");
+
+                when(userRepository.existsByEmail(request.email()))
+                                .thenReturn(false);
+
+                when(userRepository.existsByPhone(request.phone()))
+                                .thenReturn(true);
+
+                assertThrows(
+                                ResourceAlreadyExistsException.class,
+                                () -> authService.registerDriver(request));
+
+                verify(userRepository, never()).save(any(User.class));
+                verify(passwordEncoder, never()).encode(any());
+
+                verify(outboxEventService, never())
+                                .saveUserRegisteredEvent(any(UserRegisteredEvent.class));
+        }
+
+        @Test
+        void registerDriver_shouldCreateDriverApplicantWithoutPublishingRiderEvent() {
+
+                DriverRegisterRequest request = new DriverRegisterRequest(
+                                "John Driver",
+                                "john.driver@example.com",
+                                "SecurePassword123!",
+                                "+919876543210");
+
+                when(userRepository.existsByEmail(request.email()))
+                                .thenReturn(false);
+
+                when(userRepository.existsByPhone(request.phone()))
+                                .thenReturn(false);
+
+                when(passwordEncoder.encode(request.password()))
+                                .thenReturn("encoded-password");
+
+                RegisterResponse response = authService.registerDriver(request);
+
+                assertEquals("John Driver", response.name());
+                assertEquals("john.driver@example.com", response.email());
+                assertEquals(UserRole.DRIVER_APPLICANT, response.role());
+
+                ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+
+                verify(userRepository).save(userCaptor.capture());
+
+                User savedUser = userCaptor.getValue();
+
+                assertEquals(UserRole.DRIVER_APPLICANT, savedUser.getRole());
+                assertEquals("encoded-password", savedUser.getPasswordHash());
+
+                verify(outboxEventService, never())
+                                .saveUserRegisteredEvent(any(UserRegisteredEvent.class));
+        }
+
 }

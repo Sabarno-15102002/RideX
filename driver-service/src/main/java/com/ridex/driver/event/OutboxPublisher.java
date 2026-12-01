@@ -24,6 +24,7 @@ public class OutboxPublisher {
     private static final String DRIVER_RIDE_ARRIVED_TOPIC = "driver.arrived";
     private static final String DRIVER_RIDE_STARTED_TOPIC = "driver.trip.started";
     private static final String DRIVER_RIDE_COMPLETED_TOPIC = "driver.trip.completed";
+    private static final String DRIVER_APPLICATION_APPROVED_TOPIC = "driver.application.approved";
 
     private final OutboxEventRepository outboxEventRepository;
 
@@ -83,10 +84,15 @@ public class OutboxPublisher {
             case "DRIVER_TRIP_COMPLETED":
                 topic = DRIVER_RIDE_COMPLETED_TOPIC;
                 break;
+            
+            case "DRIVER_APPLICATION_APPROVED":
+                topic = DRIVER_APPLICATION_APPROVED_TOPIC;
+                break;
         
             default:
-                topic = DRIVER_RIDE_ACCEPTED_TOPIC;
-                break;
+                throw new IllegalArgumentException(
+                    "Unsupported outbox event type: " + eventType
+                );
         }
 
         try {

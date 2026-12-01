@@ -1,13 +1,17 @@
 package com.ridex.location.config;
 
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 
 @Configuration
@@ -16,6 +20,8 @@ import lombok.RequiredArgsConstructor;
 public class SecurityConfig {
 
         private final JwtAuthenticationFilter jwtAuthenticationFilter;
+
+        private final InternalServiceAuthenticationFilter internalServiceAuthenticationFilter;
 
         @Bean
         public SecurityFilterChain securityFilterChain(
@@ -30,16 +36,53 @@ public class SecurityConfig {
                                 .authorizeHttpRequests(auth -> auth
                                                 .requestMatchers(
                                                                 "/actuator/**",
-                                                                "/ws/*",
-                                                                "/api/v1/internal/**")
+                                                                "/ws/*")
                                                 .permitAll()
+
+                                                .requestMatchers("/actuator/**")
+                                                .hasRole("ADMIN")
+                                                
+                                                .requestMatchers("/api/v1/internal/**")
+                                                .hasRole("INTERNAL_SERVICE")
+
                                                 .anyRequest()
                                                 .authenticated())
-
+                                .exceptionHandling(exceptions -> exceptions
+                                                .authenticationEntryPoint(
+                                                                new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED))
+                                                .accessDeniedHandler((request, response, exception) -> {
+                                                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                                                }))
                                 .addFilterBefore(
                                                 jwtAuthenticationFilter,
                                                 UsernamePasswordAuthenticationFilter.class)
 
+                                .addFilterBefore(
+                                                internalServiceAuthenticationFilter,
+                                                JwtAuthenticationFilter.class)
+
                                 .build();
+        }
+
+        @Bean
+        public FilterRegistrationBean<JwtAuthenticationFilter> jwtFilterRegistration(JwtAuthenticationFilter filter) {
+
+                FilterRegistrationBean<JwtAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
+
+                registration.setEnabled(false);
+
+                return registration;
+        }
+
+        @Bean
+        public FilterRegistrationBean<InternalServiceAuthenticationFilter> internalFilterRegistration(
+                        InternalServiceAuthenticationFilter filter) {
+
+                FilterRegistrationBean<InternalServiceAuthenticationFilter> registration = new FilterRegistrationBean<>(
+                                filter);
+
+                registration.setEnabled(false);
+
+                return registration;
         }
 }

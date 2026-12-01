@@ -53,7 +53,7 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          secret-key: ${JWT_SECRET:change-this-secret-key-to-a-long-random-value}
+          secret-key: ${JWT_SECRET}
 
 management:
   endpoint:
@@ -62,8 +62,7 @@ management:
   endpoints:
     web:
       exposure:
-        # include: health,info,metrics,prometheus
-        include: "*"
+        include: health,info,metrics,prometheus
   metrics:
     distribution:
       percentiles-histogram:

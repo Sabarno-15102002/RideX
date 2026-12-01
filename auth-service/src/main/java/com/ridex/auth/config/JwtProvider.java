@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.ridex.auth.entity.User;
+import com.ridex.auth.utilities.UserRole;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -27,10 +28,24 @@ public class JwtProvider {
             @Value("${jwt.secret}") String secret,
             @Value("${jwt.expiration-ms}") long expirationMs) {
 
-        this.signingKey = Keys.hmacShaKeyFor(
-                secret.getBytes(StandardCharsets.UTF_8)
-        );
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException(
+                    "JWT_SECRET must be configured");
+        }
 
+        byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
+
+        if (keyBytes.length < 32) {
+            throw new IllegalStateException(
+                    "JWT secret must contain at least 32 bytes for HS256");
+        }
+
+        if (expirationMs <= 0) {
+            throw new IllegalStateException(
+                    "JWT expiration must be greater than zero");
+        }
+
+        this.signingKey = Keys.hmacShaKeyFor(keyBytes);
         this.expirationMs = expirationMs;
     }
 
@@ -45,7 +60,7 @@ public class JwtProvider {
                 .claim("role", user.getRole().name())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiration))
-                .signWith(signingKey)
+                .signWith(signingKey, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -60,16 +75,24 @@ public class JwtProvider {
 
     public UUID extractUserId(String token) {
         return UUID.fromString(
-                extractClaims(token).getSubject()
-        );
+                extractClaims(token).getSubject());
     }
 
     public boolean isValid(String token) {
 
         try {
-            extractClaims(token);
-            return true;
-        } catch (JwtException | IllegalArgumentException e) {
+            Claims claims = extractClaims(token);
+
+            UUID.fromString(claims.getSubject());
+
+            String role = claims.get("role", String.class);
+            UserRole.valueOf(role);
+
+            String email = claims.get("email", String.class);
+
+            return email != null && !email.isBlank();
+
+        } catch (JwtException | IllegalArgumentException | NullPointerException e) {
             return false;
         }
     }

@@ -199,20 +199,14 @@ class OutboxPublisherTest {
                 when(repository.findTop100ByPublishedAtIsNullOrderByCreatedAtAsc())
                                 .thenReturn(List.of(event));
 
-                when(kafkaTemplate.send(
-                                eq("driver.ride.accepted"),
-                                eq(driverId.toString()),
-                                eq(event.getPayload()))).thenReturn(CompletableFuture.completedFuture(null));
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> publisher.publishEvents());
 
-                publisher.publishEvents();
+                verifyNoInteractions(kafkaTemplate);
+                verify(repository, never()).save(any(OutboxEvent.class));
 
-                verify(kafkaTemplate).send(
-                                "driver.ride.accepted",
-                                driverId.toString(),
-                                event.getPayload());
-
-                assertNotNull(event.getPublishedAt());
-                verify(repository).save(event);
+                assertNull(event.getPublishedAt());
         }
 
         private OutboxEvent createEvent(String eventType, UUID driverId) {

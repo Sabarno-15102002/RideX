@@ -35,13 +35,10 @@ public class DriverServiceImpl implements DriverService {
         private final OutboxEventService outboxEventService;
 
         @Override
-        @Cacheable(
-                cacheNames = "driverProfile",
-                key = "#userId",
-                unless = "#result == null"
-        )
+        @Cacheable(cacheNames = "driverProfile", key = "#userId", unless = "#result == null")
         public DriverResponse getDriver(UUID userId) {
 
+                
                 Driver driver = driverRepository.findByUserId(userId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
                                                 "Driver not found: " + userId));
@@ -57,6 +54,7 @@ public class DriverServiceImpl implements DriverService {
 
         @Override
         @Transactional
+        @CacheEvict(cacheNames = "driverProfile", allEntries = true)
         public DriverResponse updateStatus(
                         UUID driverId,
                         DriverStatus requestedStatus) {
@@ -112,11 +110,7 @@ public class DriverServiceImpl implements DriverService {
         }
 
         @Override
-        @Cacheable(
-                cacheNames = "vehicleDetails",
-                key = "#driverId",
-                unless = "#result == null"
-        )
+        @Cacheable(cacheNames = "vehicleDetails", key = "#driverId", unless = "#result == null")
         public VehicleResponse getVehicle(UUID driverId) {
 
                 // First verify that the driver exists
@@ -140,10 +134,7 @@ public class DriverServiceImpl implements DriverService {
         }
 
         @Override
-        @CacheEvict(
-                cacheNames = "driverProfile",
-                key = "#userId"
-        )
+        @CacheEvict(cacheNames = "driverProfile", key = "#userId")
         public DriverResponse updateMyProfile(UUID userId, UpdateDriverRequest request) {
                 Driver driver = driverRepository.findByUserId(userId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -165,10 +156,7 @@ public class DriverServiceImpl implements DriverService {
         }
 
         @Override
-        @CacheEvict(
-                cacheNames = "vehicleDetails",
-                key = "#driverId"
-        )
+        @CacheEvict(cacheNames = "vehicleDetails", key = "#driverId")
         public VehicleResponse updateVehicle(UUID driverId, UpdateVehicleRequest request) {
                 if (!driverRepository.existsById(driverId)) {
                         throw new ResourceNotFoundException(
@@ -211,5 +199,39 @@ public class DriverServiceImpl implements DriverService {
                                 vehicle.getModel(),
                                 vehicle.getColor(),
                                 vehicle.getVehicleType());
+        }
+
+        @Override
+        @Transactional
+        public DriverResponse updateMyStatus(
+                        UUID userId,
+                        DriverStatus requestedStatus) {
+
+                Driver driver = driverRepository.findByUserId(userId)
+                                .orElseThrow(() -> new ResourceNotFoundException("Driver not found"));
+
+                return updateStatus(driver.getId(), requestedStatus);
+        }
+
+        @Override
+        public VehicleResponse getMyVehicle(UUID userId) {
+
+                Driver driver = driverRepository.findByUserId(userId)
+                                .orElseThrow(() -> new ResourceNotFoundException("Driver not found"));
+
+                return getVehicle(driver.getId());
+        }
+
+        @Override
+        @Transactional
+        @CacheEvict(cacheNames = "vehicleDetails", allEntries = true)
+        public VehicleResponse updateMyVehicle(
+                        UUID userId,
+                        UpdateVehicleRequest request) {
+
+                Driver driver = driverRepository.findByUserId(userId)
+                                .orElseThrow(() -> new ResourceNotFoundException("Driver not found"));
+
+                return updateVehicle(driver.getId(), request);
         }
 }

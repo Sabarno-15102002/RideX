@@ -27,13 +27,7 @@ import com.ridex.auth.service.AuthService;
 
 import io.jsonwebtoken.Claims;
 
-@WebMvcTest(
-    controllers = SecurityConfigTest.TestController.class,
-    excludeFilters = @ComponentScan.Filter(
-        type = FilterType.ASSIGNABLE_TYPE,
-        classes = AuthController.class
-    )
-)
+@WebMvcTest(controllers = SecurityConfigTest.TestController.class, excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = AuthController.class))
 @Import({
         SecurityConfig.class,
         JwtAuthenticationFilter.class,
@@ -87,10 +81,10 @@ class SecurityConfigTest {
     }
 
     @Test
-    void actuatorEndpoint_shouldBePublic() throws Exception {
+    void actuatorEndpoint_shouldRequireAuthentication() throws Exception {
 
         mockMvc.perform(get("/actuator/test"))
-                .andExpect(status().isOk());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

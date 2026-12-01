@@ -97,12 +97,12 @@ class GlobalExceptionHandlerTest {
         configureRequest();
 
         var response = handler.handleGenericException(
-                new RuntimeException("Unexpected error"),
+                new RuntimeException("An unexpected error occurred"),
                 request);
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR,
                 response.getStatusCode());
         assertEquals("INTERNAL_SERVER_ERROR", response.getBody().code());
-        assertEquals("Unexpected error", response.getBody().message());
+        assertEquals("An unexpected error occurred", response.getBody().message());
     }
 }

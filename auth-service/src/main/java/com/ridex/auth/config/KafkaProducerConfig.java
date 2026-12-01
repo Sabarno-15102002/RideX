@@ -11,54 +11,76 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
+import org.springframework.kafka.support.serializer.JsonSerializer;
 
 @Configuration
 public class KafkaProducerConfig {
 
-    @Value("${spring.kafka.bootstrap-servers}")
-    private String bootstrapServers;
+        @Value("${spring.kafka.bootstrap-servers}")
+        private String bootstrapServers;
 
-    @Bean
-    public ProducerFactory<String, String> producerFactory() {
+        // =========================================================
+        // Outbox producer: String key -> String JSON payload
+        // =========================================================
 
-        Map<String, Object> config = new HashMap<>();
+        @Bean
+        public ProducerFactory<String, String> outboxProducerFactory() {
 
-        config.put(
-                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
-                bootstrapServers
-        );
+                Map<String, Object> config = new HashMap<>();
 
-        config.put(
-                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG,
-                StringSerializer.class
-        );
+                config.put(
+                                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                                bootstrapServers);
 
-        config.put(
-                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
-                StringSerializer.class
-        );
+                config.put(
+                                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG,
+                                StringSerializer.class);
 
-        config.put(
-                ProducerConfig.ACKS_CONFIG,
-                "all"
-        );
+                config.put(
+                                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
+                                StringSerializer.class);
 
-        config.put(
-                ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG,
-                true
-        );
+                return new DefaultKafkaProducerFactory<>(config);
+        }
 
-        return new DefaultKafkaProducerFactory<>(config);
-    }
+        @Bean
+        public KafkaTemplate<String, String> outboxKafkaTemplate(
+                        ProducerFactory<String, String> outboxProducerFactory) {
+                KafkaTemplate<String, String> template = new KafkaTemplate<>(outboxProducerFactory);
 
-    @Bean
-    public KafkaTemplate<String, String> kafkaTemplate(
-            ProducerFactory<String, String> producerFactory
-    ) {
-        KafkaTemplate<String, String> template =
-            new KafkaTemplate<>(producerFactory);
+                template.setObservationEnabled(true);
+                return template;
+        }
 
-        template.setObservationEnabled(true);
-        return template;
-    }
+        // =========================================================
+        // DLT producer: String key -> Java object
+        // =========================================================
+
+        @Bean
+        public ProducerFactory<String, Object> dltProducerFactory() {
+
+                Map<String, Object> config = new HashMap<>();
+
+                config.put(
+                                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                                bootstrapServers);
+
+                config.put(
+                                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG,
+                                StringSerializer.class);
+
+                config.put(
+                                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
+                                JsonSerializer.class);
+
+                return new DefaultKafkaProducerFactory<>(config);
+        }
+
+        @Bean
+        public KafkaTemplate<String, Object> dltKafkaTemplate(
+                        ProducerFactory<String, Object> dltProducerFactory) {
+                KafkaTemplate<String, Object> template = new KafkaTemplate<>(dltProducerFactory);
+                template.setObservationEnabled(true);
+                return template;
+        }
 }

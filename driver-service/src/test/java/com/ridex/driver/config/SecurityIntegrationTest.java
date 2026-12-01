@@ -1,8 +1,19 @@
+
 package com.ridex.driver.config;
+
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
+import java.util.UUID;
+
+import javax.crypto.SecretKey;
 
 import com.ridex.driver.controller.DriverController;
 import com.ridex.driver.controller.DriverReservationController;
-import com.ridex.driver.service.DriverOnboardingService;
 import com.ridex.driver.service.DriverReservationService;
 import com.ridex.driver.service.DriverService;
 import com.ridex.driver.service.DriverTripService;
@@ -11,6 +22,7 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 
 import org.junit.jupiter.api.Test;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -18,141 +30,167 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
-import java.util.UUID;
-
-import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-
 @WebMvcTest(controllers = {
-        DriverController.class,
-        DriverReservationController.class
+                DriverController.class,
+                DriverReservationController.class
 }, properties = {
-        "jwt.secret=driver-service-integration-test-secret-key-at-least-32-bytes"
+                "jwt.secret=driver-service-integration-test-secret-key-at-least-32-bytes",
+                "security.internal-service.token=driver-service-internal-test-token-at-least-32-bytes"
 })
 @Import({
-        SecurityConfig.class,
-        JwtAuthenticationFilter.class
+                SecurityConfig.class,
+                JwtAuthenticationFilter.class,
+                InternalServiceAuthenticationFilter.class
 })
 class SecurityIntegrationTest {
 
-    private static final String SECRET = "driver-service-integration-test-secret-key-at-least-32-bytes";
+        private static final String SECRET = "driver-service-integration-test-secret-key-at-least-32-bytes";
 
-    private static final SecretKey SECRET_KEY = Keys.hmacShaKeyFor(
-            SECRET.getBytes(StandardCharsets.UTF_8));
+        private static final String INTERNAL_TOKEN = "driver-service-internal-test-token-at-least-32-bytes";
 
-    @Autowired
-    private MockMvc mockMvc;
+        private static final SecretKey SECRET_KEY = Keys.hmacShaKeyFor(
+                        SECRET.getBytes(StandardCharsets.UTF_8));
 
-    @MockitoBean
-    private DriverOnboardingService driverOnboardingService;
+        @Autowired
+        private MockMvc mockMvc;
 
-    @MockitoBean
-    private DriverService driverService;
+        @MockitoBean
+        private DriverService driverService;
 
-    @MockitoBean
-    private DriverTripService driverTripService;
+        @MockitoBean
+        private DriverTripService driverTripService;
 
-    @MockitoBean
-    private DriverReservationService driverReservationService;
+        @MockitoBean
+        private DriverReservationService driverReservationService;
 
-    @Test
-    void protectedEndpoint_withoutToken_shouldBeForbidden()
-            throws Exception {
+        @Test
+        void protectedEndpoint_withoutToken_shouldReturnUnauthorized()
+                        throws Exception {
 
-        UUID tripId = UUID.randomUUID();
+                UUID tripId = UUID.randomUUID();
 
-        mockMvc.perform(post(
-                "/api/v1/drivers/me/trips/{tripId}/accept",
-                tripId))
-                .andExpect(status().isForbidden());
+                mockMvc.perform(post(
+                                "/api/v1/drivers/me/trips/{tripId}/accept",
+                                tripId))
+                                .andExpect(status().isUnauthorized());
 
-        verifyNoInteractions(driverTripService);
-    }
+                verifyNoInteractions(driverTripService);
+        }
 
-    @Test
-    void protectedEndpoint_withInvalidToken_shouldBeForbidden()
-            throws Exception {
+        @Test
+        void protectedEndpoint_withInvalidToken_shouldReturnUnauthorized()
+                        throws Exception {
 
-        UUID tripId = UUID.randomUUID();
+                UUID tripId = UUID.randomUUID();
 
-        mockMvc.perform(post(
-                "/api/v1/drivers/me/trips/{tripId}/accept",
-                tripId)
-                .header("Authorization", "Bearer invalid-token"))
-                .andExpect(status().isForbidden());
+                mockMvc.perform(post(
+                                "/api/v1/drivers/me/trips/{tripId}/accept",
+                                tripId).header(
+                                                "Authorization",
+                                                "Bearer invalid-token"))
+                                .andExpect(status().isUnauthorized());
 
-        verifyNoInteractions(driverTripService);
-    }
+                verifyNoInteractions(driverTripService);
+        }
 
-    @Test
-    void driverEndpoint_withDriverRole_shouldAllowAccess()
-            throws Exception {
+        @Test
+        void driverEndpoint_withDriverRole_shouldAllowAccess()
+                        throws Exception {
 
-        UUID driverId = UUID.randomUUID();
-        UUID tripId = UUID.randomUUID();
+                UUID userId = UUID.randomUUID();
+                UUID tripId = UUID.randomUUID();
 
-        String token = createToken(driverId, "DRIVER");
+                String token = createToken(userId, "DRIVER");
 
-        mockMvc.perform(post(
-                "/api/v1/drivers/me/trips/{tripId}/accept",
-                tripId)
-                .header("Authorization", "Bearer " + token))
-                .andExpect(status().isNoContent());
+                mockMvc.perform(post(
+                                "/api/v1/drivers/me/trips/{tripId}/accept",
+                                tripId).header(
+                                                "Authorization",
+                                                "Bearer " + token))
+                                .andExpect(status().isNoContent());
 
-        verify(driverTripService).acceptTrip(driverId, tripId);
-    }
+                verify(driverTripService).acceptTrip(userId, tripId);
+        }
 
-    @Test
-    void driverEndpoint_withRiderRole_shouldForbidAccess()
-            throws Exception {
+        @Test
+        void driverEndpoint_withDriverApplicantRole_shouldForbidAccess()
+                        throws Exception {
 
-        UUID riderId = UUID.randomUUID();
-        UUID tripId = UUID.randomUUID();
+                UUID userId = UUID.randomUUID();
+                UUID tripId = UUID.randomUUID();
 
-        String token = createToken(riderId, "RIDER");
+                String token = createToken(userId, "DRIVER_APPLICANT");
 
-        mockMvc.perform(post(
-                "/api/v1/drivers/me/trips/{tripId}/accept",
-                tripId)
-                .header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
+                mockMvc.perform(post(
+                                "/api/v1/drivers/me/trips/{tripId}/accept",
+                                tripId).header(
+                                                "Authorization",
+                                                "Bearer " + token))
+                                .andExpect(status().isForbidden());
 
-        verifyNoInteractions(driverTripService);
-    }
+                verifyNoInteractions(driverTripService);
+        }
 
-    @Test
-    void internalReservationEndpoint_isCurrentlyPublic()
-            throws Exception {
+        @Test
+        void internalReservationEndpoint_withoutServiceToken_shouldReject()
+                        throws Exception {
 
-        UUID driverId = UUID.randomUUID();
-        UUID tripId = UUID.randomUUID();
+                UUID driverId = UUID.randomUUID();
+                UUID tripId = UUID.randomUUID();
 
-        when(driverReservationService.reserveDriver(driverId, tripId))
-                .thenReturn(true);
+                mockMvc.perform(post(
+                                "/api/v1/internal/drivers/{driverId}/reservations",
+                                driverId)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                    "tripId": "%s"
+                                                }
+                                                """.formatted(tripId)))
+                                .andExpect(status().isUnauthorized());
 
-        mockMvc.perform(post(
-                "/api/v1/internal/drivers/{driverId}/reservations",
-                driverId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {
-                            "tripId": "%s"
-                        }
-                        """.formatted(tripId)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.reserved").value(true));
+                verifyNoInteractions(driverReservationService);
+        }
 
-        verify(driverReservationService).reserveDriver(driverId, tripId);
-    }
+        @Test
+        void internalReservationEndpoint_withServiceToken_shouldAllow()
+                        throws Exception {
 
-    private String createToken(UUID userId, String role) {
-        return Jwts.builder()
-                .subject(userId.toString())
-                .claim("role", role)
-                .signWith(SECRET_KEY)
-                .compact();
-    }
+                UUID driverId = UUID.randomUUID();
+                UUID tripId = UUID.randomUUID();
+
+                when(driverReservationService.reserveDriver(driverId, tripId))
+                                .thenReturn(true);
+
+                mockMvc.perform(post(
+                                "/api/v1/internal/drivers/{driverId}/reservations",
+                                driverId)
+                                .header(
+                                                "X-Internal-Service-Token",
+                                                INTERNAL_TOKEN)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                    "tripId": "%s"
+                                                }
+                                                """.formatted(tripId)))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.reserved").value(true));
+
+                verify(driverReservationService)
+                                .reserveDriver(driverId, tripId);
+        }
+
+        private String createToken(UUID userId, String role) {
+
+                Instant now = Instant.now();
+
+                return Jwts.builder()
+                                .subject(userId.toString())
+                                .claim("role", role)
+                                .issuedAt(Date.from(now))
+                                .expiration(Date.from(now.plusSeconds(900)))
+                                .signWith(SECRET_KEY)
+                                .compact();
+        }
 }

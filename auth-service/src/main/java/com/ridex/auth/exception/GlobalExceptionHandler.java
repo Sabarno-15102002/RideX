@@ -1,6 +1,9 @@
 package com.ridex.auth.exception;
 
 import java.time.Instant;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -12,6 +15,8 @@ import jakarta.servlet.http.HttpServletRequest;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+        private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
         @ExceptionHandler(ResourceAlreadyExistsException.class)
         public ResponseEntity<ErrorResponse> handleResourceAlreadyExists(
@@ -100,12 +105,20 @@ public class GlobalExceptionHandler {
         }
 
         @ExceptionHandler(Exception.class)
-        public ResponseEntity<ErrorResponse> handleGenericException(Exception ex, HttpServletRequest request) {
+        public ResponseEntity<ErrorResponse> handleGenericException(
+                        Exception ex,
+                        HttpServletRequest request) {
+
+                log.error(
+                                "Unhandled exception for request {}",
+                                request.getRequestURI(),
+                                ex);
+
                 ErrorResponse errorResponse = new ErrorResponse(
                                 Instant.now(),
                                 HttpStatus.INTERNAL_SERVER_ERROR.value(),
                                 "INTERNAL_SERVER_ERROR",
-                                ex.getMessage(),
+                                "An unexpected error occurred",
                                 request.getRequestURI(),
                                 request.getHeader("X-Correlation-Id"));
 

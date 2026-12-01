@@ -10,6 +10,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import com.ridex.auth.utilities.UserRole;
+
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
@@ -21,60 +23,53 @@ import lombok.RequiredArgsConstructor;
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter
-        extends OncePerRequestFilter {
+                extends OncePerRequestFilter {
 
-    private final JwtProvider jwtProvider;
+        private final JwtProvider jwtProvider;
 
-    @Override
-    protected void doFilterInternal(
-            HttpServletRequest request,
-            HttpServletResponse response,
-            FilterChain filterChain)
-            throws ServletException, IOException {
+        @Override
+        protected void doFilterInternal(
+                        HttpServletRequest request,
+                        HttpServletResponse response,
+                        FilterChain filterChain)
+                        throws ServletException, IOException {
 
-        String authHeader = request.getHeader("Authorization");
+                String authHeader = request.getHeader("Authorization");
 
-        if (authHeader == null ||
-                !authHeader.startsWith("Bearer ")) {
+                if (authHeader == null ||
+                                !authHeader.startsWith("Bearer ")) {
 
-            filterChain.doFilter(request, response);
-            return;
+                        filterChain.doFilter(request, response);
+                        return;
+                }
+
+                String token = authHeader.substring(7);
+
+                try {
+                        if (jwtProvider.isValid(token)) {
+
+                                Claims claims = jwtProvider.extractClaims(token);
+                                UUID userId = UUID.fromString(claims.getSubject());
+
+                                UserRole role = UserRole.valueOf(
+                                                claims.get("role", String.class));
+
+                                UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                                                userId,
+                                                null,
+                                                List.of(
+                                                                new SimpleGrantedAuthority(
+                                                                                "ROLE_" + role.name())));
+
+                                SecurityContextHolder
+                                                .getContext()
+                                                .setAuthentication(authentication);
+                        }
+
+                } catch (JwtException | IllegalArgumentException e) {
+                        SecurityContextHolder.clearContext();
+                }
+
+                filterChain.doFilter(request, response);
         }
-
-        String token = authHeader.substring(7);
-
-        try {
-
-            if (jwtProvider.isValid(token)) {
-
-                Claims claims = jwtProvider.extractClaims(token);
-
-                UUID userId = UUID.fromString(
-                        claims.getSubject()
-                );
-
-                String role = claims.get("role", String.class);
-
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(
-                                userId,
-                                null,
-                                List.of(
-                                        new SimpleGrantedAuthority(
-                                                "ROLE_" + role
-                                        )
-                                )
-                        );
-
-                SecurityContextHolder
-                        .getContext()
-                        .setAuthentication(authentication);
-            }
-
-        } catch (JwtException | IllegalArgumentException e) {
-            SecurityContextHolder.clearContext();
-        }
-
-        filterChain.doFilter(request, response);
-    }
 }

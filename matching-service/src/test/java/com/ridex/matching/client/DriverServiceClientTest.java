@@ -33,6 +33,7 @@ class DriverServiceClientTest {
         private AtomicInteger requestCount;
         private AtomicReference<String> requestPath;
         private AtomicReference<String> requestBody;
+        private AtomicReference<String> internalTokenHeader;
 
         @BeforeEach
         void setUp() throws IOException {
@@ -44,6 +45,7 @@ class DriverServiceClientTest {
                 requestCount = new AtomicInteger();
                 requestPath = new AtomicReference<>();
                 requestBody = new AtomicReference<>();
+                internalTokenHeader = new AtomicReference<>();
 
                 server = HttpServer.create(
                                 new InetSocketAddress("127.0.0.1", 0), 0);
@@ -58,6 +60,9 @@ class DriverServiceClientTest {
                                         new String(
                                                         exchange.getRequestBody().readAllBytes(),
                                                         StandardCharsets.UTF_8));
+                        internalTokenHeader.set(
+                                        exchange.getRequestHeaders()
+                                                        .getFirst("X-Internal-Service-Token"));
 
                         byte[] response = """
                                         {"reserved":true}
@@ -83,7 +88,8 @@ class DriverServiceClientTest {
 
                 driverServiceClient = new DriverServiceClient(
                                 loadBalancerClient,
-                                RestClient.builder());
+                                RestClient.builder(),
+                                "test-internal-service-token");
         }
 
         @AfterEach
@@ -112,6 +118,8 @@ class DriverServiceClientTest {
 
                 assertThat(requestBody.get())
                                 .contains(tripId.toString());
+                assertThat(internalTokenHeader.get())
+                                .isEqualTo("test-internal-service-token");
         }
 
         @Test

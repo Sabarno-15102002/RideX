@@ -1,0 +1,12 @@
+spring:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    listener:
+      auto-startup: false
+
+jwt:
+  secret: ${JWT_SECRET:test-only-secret-key-for-ridex-auth-service-testing-2026}
+  expiration-ms: 900000
+
+refresh-token:
+  expiration-ms: 2592000000

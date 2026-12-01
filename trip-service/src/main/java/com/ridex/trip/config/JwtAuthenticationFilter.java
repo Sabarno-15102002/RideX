@@ -23,83 +23,73 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
 
 @Component
+@Slf4j
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
-    private final SecretKey secretKey;
+        private final SecretKey secretKey;
 
-    public JwtAuthenticationFilter(
-            @Value("${jwt.secret}") String secret
-    ) {
-        this.secretKey = Keys.hmacShaKeyFor(
-                secret.getBytes(StandardCharsets.UTF_8)
-        );
-    }
-
-    @Override
-    protected void doFilterInternal(
-            HttpServletRequest request,
-            HttpServletResponse response,
-            FilterChain filterChain
-    ) throws ServletException, IOException {
-
-        String header =
-                request.getHeader("Authorization");
-
-        if (header == null ||
-                !header.startsWith("Bearer ")) {
-
-            filterChain.doFilter(request, response);
-            return;
+        public JwtAuthenticationFilter(
+                        @Value("${jwt.secret}") String secret) {
+                this.secretKey = Keys.hmacShaKeyFor(
+                                secret.getBytes(StandardCharsets.UTF_8));
         }
 
-        String token =
-                header.substring(7);
+        @Override
+        protected void doFilterInternal(
+                        HttpServletRequest request,
+                        HttpServletResponse response,
+                        FilterChain filterChain) throws ServletException, IOException {
 
-        try {
+                String header = request.getHeader("Authorization");
 
-            Claims claims =
-                    Jwts.parser()
-                            .verifyWith(secretKey)
-                            .build()
-                            .parseSignedClaims(token)
-                            .getPayload();
+                if (header == null ||
+                                !header.startsWith("Bearer ")) {
 
-            UUID userId =
-                    UUID.fromString(claims.getSubject());
+                        filterChain.doFilter(request, response);
+                        return;
+                }
 
-            String role =
-                    claims.get("role", String.class);
+                String token = header.substring(7);
 
-            AuthenticatedUser principal =
-                    new AuthenticatedUser(
-                            userId,
-                            role
-                    );
+                try {
 
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(
-                            principal,
-                            null,
-                            List.of(
-                                    new SimpleGrantedAuthority(
-                                            "ROLE_" + role
-                                    )
-                            )
-                    );
+                        Claims claims = Jwts.parser()
+                                        .verifyWith(secretKey)
+                                        .build()
+                                        .parseSignedClaims(token)
+                                        .getPayload();
 
-            SecurityContextHolder
-                    .getContext()
-                    .setAuthentication(authentication);
+                        UUID userId = UUID.fromString(claims.getSubject());
 
-        } catch (Exception ignored) {
-            /*
-             * Authentication remains absent.
-             * Spring Security will reject protected endpoints.
-             */
+                        String role = claims.get("role", String.class);
+
+                        AuthenticatedUser principal = new AuthenticatedUser(
+                                        userId,
+                                        role);
+
+                        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                                        principal,
+                                        null,
+                                        List.of(
+                                                        new SimpleGrantedAuthority(
+                                                                        "ROLE_" + role)));
+
+                        SecurityContextHolder
+                                        .getContext()
+                                        .setAuthentication(authentication);
+
+                } catch (Exception ex) {
+                        SecurityContextHolder.clearContext();
+
+                        log.warn(
+                                        "JWT authentication failed for {}: {}",
+                                        request.getRequestURI(),
+                                        ex.getMessage());
+                }
+
+                filterChain.doFilter(request, response);
         }
-
-        filterChain.doFilter(request, response);
-    }
 }

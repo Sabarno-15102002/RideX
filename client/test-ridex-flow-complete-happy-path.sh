@@ -6,19 +6,26 @@ set -euo pipefail
 # RideX - End-to-End Driver + Rider + Trip Test
 #
 # Flow:
-#   Register Driver
-#   -> Login Driver
-#   -> Get Driver ID
-#   -> Onboard Driver
-#   -> Set Driver AVAILABLE
-#   -> Register Rider
-#   -> Login Rider
-#   -> Create Trip
+#   Register DRIVER_APPLICANT
+#   -> Login as DRIVER_APPLICANT
+#   -> Submit driver application
+#   -> Upload all required documents
+#   -> Admin verifies documents and approves application
+#   -> Auth Service promotes applicant to DRIVER
+#   -> Login again and obtain operational Driver profile
+#   -> Set driver AVAILABLE
+#   -> Register/login RIDER
+#   -> Match, accept, complete trip
+#   -> Verify fare, payment, and trip payment projection
 #
 # All external calls go through API Gateway.
+# Required: ADMIN_EMAIL and ADMIN_PASSWORD for a pre-provisioned ADMIN account.
+# Synthetic local document fixtures are generated unless file paths are supplied.
 # ============================================================
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
+ADMIN_EMAIL="${ADMIN_EMAIL:-admin@ridex.local}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-SecurePassword123!}"
 
 # ------------------------------------------------------------
 # Test users
@@ -121,50 +128,46 @@ echo
 echo "Gateway is UP."
 
 # ============================================================
-# 2. Register DRIVER
+# 2. Register DRIVER APPLICANT
 # ============================================================
 
-print_section "2. Registering DRIVER"
+print_section "2. Registering DRIVER APPLICANT"
+
+DRIVER_PHONE="+91$(create_phone)"
+DRIVER_LICENSE="$(create_license)"
+DRIVER_REGISTRATION="$(create_registration)"
 
 DRIVER_REGISTER_RESPONSE=$(
     curl -sS \
         -w '\n%{http_code}' \
         -X POST \
-        "$BASE_URL/api/v1/auth/register" \
+        "$BASE_URL/api/v1/auth/driver/register" \
         -H "Content-Type: application/json" \
         -d "{
             \"name\": \"$DRIVER_NAME\",
             \"email\": \"$DRIVER_EMAIL\",
             \"password\": \"$DRIVER_PASSWORD\",
-            \"phone\": \"+91$(create_phone)\",
-            \"role\": \"DRIVER\"
+            \"phone\": \"$DRIVER_PHONE\"
         }"
 )
 
 DRIVER_REGISTER_STATUS="$(echo "$DRIVER_REGISTER_RESPONSE" | tail -n1)"
 DRIVER_REGISTER_BODY="$(echo "$DRIVER_REGISTER_RESPONSE" | sed '$d')"
-
-print_response \
-    "$DRIVER_REGISTER_STATUS" \
-    "$DRIVER_REGISTER_BODY"
+print_response "$DRIVER_REGISTER_STATUS" "$DRIVER_REGISTER_BODY"
 
 if [[ "$DRIVER_REGISTER_STATUS" != 2* ]]; then
-    echo "ERROR: Driver registration failed."
+    echo "ERROR: Driver applicant registration failed."
     exit 1
 fi
 
-DRIVER_USER_ID="$(
-    extract_json "$DRIVER_REGISTER_BODY" userId id
-)"
-
-echo
-echo "Driver userId: ${DRIVER_USER_ID:-NOT_RETURNED}"
+DRIVER_USER_ID="$(extract_json "$DRIVER_REGISTER_BODY" userId id)"
+echo "Driver applicant userId: ${DRIVER_USER_ID:-NOT_RETURNED}"
 
 # ============================================================
-# 3. Login DRIVER
+# 3. Login DRIVER APPLICANT
 # ============================================================
 
-print_section "3. Logging in DRIVER"
+print_section "3. Logging in DRIVER APPLICANT"
 
 DRIVER_LOGIN_RESPONSE=$(
     curl -sS \
@@ -180,167 +183,373 @@ DRIVER_LOGIN_RESPONSE=$(
 
 DRIVER_LOGIN_STATUS="$(echo "$DRIVER_LOGIN_RESPONSE" | tail -n1)"
 DRIVER_LOGIN_BODY="$(echo "$DRIVER_LOGIN_RESPONSE" | sed '$d')"
-
-print_response \
-    "$DRIVER_LOGIN_STATUS" \
-    "$DRIVER_LOGIN_BODY"
+print_response "$DRIVER_LOGIN_STATUS" "$DRIVER_LOGIN_BODY"
 
 if [[ "$DRIVER_LOGIN_STATUS" != 2* ]]; then
-    echo "ERROR: Driver login failed."
+    echo "ERROR: Driver applicant login failed."
     exit 1
 fi
 
-DRIVER_TOKEN="$(
-    extract_json "$DRIVER_LOGIN_BODY" accessToken token
-)"
+DRIVER_TOKEN="$(extract_json "$DRIVER_LOGIN_BODY" accessToken token)"
+DRIVER_ROLE="$(extract_json "$DRIVER_LOGIN_BODY" role)"
 
 if [[ -z "${DRIVER_TOKEN:-}" ]]; then
-    echo "ERROR: Could not extract driver access token."
+    echo "ERROR: Could not extract driver applicant access token."
+    exit 1
+fi
+if [[ "$DRIVER_ROLE" != "DRIVER_APPLICANT" ]]; then
+    echo "ERROR: Expected DRIVER_APPLICANT role, got '${DRIVER_ROLE:-NOT_RETURNED}'."
     exit 1
 fi
 
-echo
-echo "Driver JWT acquired."
+echo "Driver applicant JWT acquired."
+
+# An applicant must not access operational Driver APIs before approval.
+APPLICANT_DRIVER_API_RESPONSE=$(
+    curl -sS -w '\n%{http_code}' -X GET "$BASE_URL/api/v1/drivers/me" \
+        -H "Authorization: Bearer $DRIVER_TOKEN"
+)
+APPLICANT_DRIVER_API_STATUS="$(echo "$APPLICANT_DRIVER_API_RESPONSE" | tail -n1)"
+if [[ "$APPLICANT_DRIVER_API_STATUS" != "403" ]]; then
+    echo "ERROR: Expected DRIVER_APPLICANT access to /drivers/me to return HTTP 403; got $APPLICANT_DRIVER_API_STATUS."
+    echo "$APPLICANT_DRIVER_API_RESPONSE"
+    exit 1
+fi
+echo "Confirmed: DRIVER_APPLICANT cannot access operational Driver APIs (HTTP 403)."
 
 # ============================================================
-# 4. Get DRIVER
+# 4. Submit DRIVER APPLICATION
 # ============================================================
 
-print_section "4. Waiting for DRIVER Profile"
+print_section "4. Submitting DRIVER APPLICATION"
 
-MAX_ATTEMPTS=15
-SLEEP_SECONDS=1
+DRIVER_APPLICATION_RESPONSE=$(
+    curl -sS \
+        -w '\n%{http_code}' \
+        -X POST \
+        "$BASE_URL/api/v1/driver-applications" \
+        -H "Authorization: Bearer $DRIVER_TOKEN" \
+        -H "Content-Type: application/json" \
+        -d "{
+            \"fullName\": \"$DRIVER_NAME\",
+            \"phoneNumber\": \"$DRIVER_PHONE\",
+            \"licenseNumber\": \"$DRIVER_LICENSE\",
+            \"vehicleRegistrationNumber\": \"$DRIVER_REGISTRATION\",
+            \"vehicleMake\": \"Maruti\",
+            \"vehicleModel\": \"Swift\",
+            \"vehicleColor\": \"White\",
+            \"vehicleType\": \"HATCHBACK\"
+        }"
+)
 
-DRIVER_ID=""
+DRIVER_APPLICATION_STATUS="$(echo "$DRIVER_APPLICATION_RESPONSE" | tail -n1)"
+DRIVER_APPLICATION_BODY="$(echo "$DRIVER_APPLICATION_RESPONSE" | sed '$d')"
+print_response "$DRIVER_APPLICATION_STATUS" "$DRIVER_APPLICATION_BODY"
 
-for ((attempt=1; attempt<=MAX_ATTEMPTS; attempt++)); do
+if [[ "$DRIVER_APPLICATION_STATUS" != 2* ]]; then
+    echo "ERROR: Driver application submission failed."
+    exit 1
+fi
 
-    echo "Attempt $attempt/$MAX_ATTEMPTS: checking Driver Service..."
+DRIVER_APPLICATION_ID="$(extract_json "$DRIVER_APPLICATION_BODY" id applicationId)"
+if [[ -z "${DRIVER_APPLICATION_ID:-}" ]]; then
+    echo "ERROR: Could not extract driver application ID."
+    exit 1
+fi
+echo "Driver application ID: $DRIVER_APPLICATION_ID"
 
-    DRIVER_GET_RESPONSE=$(
-        curl -sS \
-            -w '\n%{http_code}' \
-            -X GET \
-            "$BASE_URL/api/v1/drivers/me" \
-            -H "Authorization: Bearer $DRIVER_TOKEN"
+# ============================================================
+# 5. Upload all required DRIVER DOCUMENTS
+# ============================================================
+
+print_section "5. Uploading DRIVER DOCUMENTS"
+
+# Synthetic fixtures are for local E2E testing only. Override any path
+# with an environment variable to use your own test documents.
+TEST_DOCUMENT_DIR="$(mktemp -d)"
+trap 'rm -rf "$TEST_DOCUMENT_DIR"' EXIT
+
+: "${DRIVING_LICENSE_FILE:=$TEST_DOCUMENT_DIR/driving-license.pdf}"
+: "${IDENTITY_PROOF_FILE:=$TEST_DOCUMENT_DIR/identity-proof.pdf}"
+: "${VEHICLE_REGISTRATION_FILE:=$TEST_DOCUMENT_DIR/vehicle-registration.pdf}"
+: "${VEHICLE_INSURANCE_FILE:=$TEST_DOCUMENT_DIR/vehicle-insurance.pdf}"
+: "${VEHICLE_PHOTO_FILE:=$TEST_DOCUMENT_DIR/vehicle-photo.png}"
+
+python3 - "$DRIVING_LICENSE_FILE" "$IDENTITY_PROOF_FILE" \
+    "$VEHICLE_REGISTRATION_FILE" "$VEHICLE_INSURANCE_FILE" \
+    "$VEHICLE_PHOTO_FILE" <<'PYDOC'
+import struct, sys, zlib
+from pathlib import Path
+
+def chunk(kind, payload):
+    return struct.pack('>I', len(payload)) + kind + payload + struct.pack('>I', zlib.crc32(kind + payload) & 0xffffffff)
+
+def make_pdf(path, label):
+    stream = f"BT /F1 16 Tf 30 120 Td ({label}) Tj ET".encode('ascii')
+    objects = [
+        b'<< /Type /Catalog /Pages 2 0 R >>',
+        b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 180] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+        b'<< /Length ' + str(len(stream)).encode() + b' >>\nstream\n' + stream + b'\nendstream',
+        b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+    ]
+    data = bytearray(b'%PDF-1.4\n')
+    offsets = [0]
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(data))
+        data.extend(f'{i} 0 obj\n'.encode()); data.extend(obj); data.extend(b'\nendobj\n')
+    xref = len(data)
+    data.extend(f'xref\n0 {len(offsets)}\n'.encode())
+    data.extend(b'0000000000 65535 f \n')
+    for off in offsets[1:]: data.extend(f'{off:010d} 00000 n \n'.encode())
+    data.extend(f'trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode())
+    Path(path).parent.mkdir(parents=True, exist_ok=True); Path(path).write_bytes(data)
+
+def make_png(path):
+    raw = b'\x00\x80\x80\x80'
+    data = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+    Path(path).parent.mkdir(parents=True, exist_ok=True); Path(path).write_bytes(data)
+
+labels = ['SYNTHETIC TEST DRIVING LICENCE', 'SYNTHETIC TEST IDENTITY PROOF', 'SYNTHETIC TEST VEHICLE REGISTRATION', 'SYNTHETIC TEST VEHICLE INSURANCE']
+for path, label in zip(sys.argv[1:5], labels):
+    if not Path(path).exists(): make_pdf(path, label)
+if not Path(sys.argv[5]).exists(): make_png(sys.argv[5])
+PYDOC
+
+# Bash 3.2 compatibility: macOS ships Bash 3.2, which has no associative arrays.
+# Use case-based getters/setters instead of declare -A.
+get_document_file() {
+    case "$1" in
+        DRIVING_LICENSE) printf '%s' "$DRIVING_LICENSE_FILE" ;;
+        IDENTITY_PROOF) printf '%s' "$IDENTITY_PROOF_FILE" ;;
+        VEHICLE_REGISTRATION) printf '%s' "$VEHICLE_REGISTRATION_FILE" ;;
+        VEHICLE_INSURANCE) printf '%s' "$VEHICLE_INSURANCE_FILE" ;;
+        VEHICLE_PHOTO) printf '%s' "$VEHICLE_PHOTO_FILE" ;;
+        *) return 1 ;;
+    esac
+}
+
+get_document_mime_type() {
+    case "$1" in
+        DRIVING_LICENSE|IDENTITY_PROOF|VEHICLE_REGISTRATION|VEHICLE_INSURANCE) printf '%s' 'application/pdf' ;;
+        VEHICLE_PHOTO) printf '%s' 'image/png' ;;
+        *) return 1 ;;
+    esac
+}
+
+set_document_id() {
+    case "$1" in
+        DRIVING_LICENSE) DRIVING_LICENSE_DOCUMENT_ID="$2" ;;
+        IDENTITY_PROOF) IDENTITY_PROOF_DOCUMENT_ID="$2" ;;
+        VEHICLE_REGISTRATION) VEHICLE_REGISTRATION_DOCUMENT_ID="$2" ;;
+        VEHICLE_INSURANCE) VEHICLE_INSURANCE_DOCUMENT_ID="$2" ;;
+        VEHICLE_PHOTO) VEHICLE_PHOTO_DOCUMENT_ID="$2" ;;
+        *) return 1 ;;
+    esac
+}
+
+get_document_id() {
+    case "$1" in
+        DRIVING_LICENSE) printf '%s' "$DRIVING_LICENSE_DOCUMENT_ID" ;;
+        IDENTITY_PROOF) printf '%s' "$IDENTITY_PROOF_DOCUMENT_ID" ;;
+        VEHICLE_REGISTRATION) printf '%s' "$VEHICLE_REGISTRATION_DOCUMENT_ID" ;;
+        VEHICLE_INSURANCE) printf '%s' "$VEHICLE_INSURANCE_DOCUMENT_ID" ;;
+        VEHICLE_PHOTO) printf '%s' "$VEHICLE_PHOTO_DOCUMENT_ID" ;;
+        *) return 1 ;;
+    esac
+}
+
+DRIVING_LICENSE_DOCUMENT_ID=""
+IDENTITY_PROOF_DOCUMENT_ID=""
+VEHICLE_REGISTRATION_DOCUMENT_ID=""
+VEHICLE_INSURANCE_DOCUMENT_ID=""
+VEHICLE_PHOTO_DOCUMENT_ID=""
+
+for document_type in DRIVING_LICENSE IDENTITY_PROOF VEHICLE_REGISTRATION VEHICLE_INSURANCE VEHICLE_PHOTO; do
+    document_file="$(get_document_file "$document_type")"
+    document_mime_type="$(get_document_mime_type "$document_type")"
+    if [[ ! -f "$document_file" ]]; then echo "ERROR: Missing document file: $document_file"; exit 1; fi
+    echo "Uploading $document_type..."
+    UPLOAD_RESPONSE=$(
+        curl -sS -w '\n%{http_code}' \
+            -X POST "$BASE_URL/api/v1/driver-applications/me/documents" \
+            -H "Authorization: Bearer $DRIVER_TOKEN" \
+            -F "documentType=$document_type" \
+            -F "file=@${document_file};type=${document_mime_type}"
     )
-
-    DRIVER_GET_STATUS="$(echo "$DRIVER_GET_RESPONSE" | tail -n1)"
-    DRIVER_GET_BODY="$(echo "$DRIVER_GET_RESPONSE" | sed '$d')"
-
-    if [[ "$DRIVER_GET_STATUS" == 2* ]]; then
-
-        print_response \
-            "$DRIVER_GET_STATUS" \
-            "$DRIVER_GET_BODY"
-
-        DRIVER_ID="$(
-            extract_json "$DRIVER_GET_BODY" id
-        )"
-
-        if [[ -n "${DRIVER_ID:-}" ]]; then
-            break
-        fi
-    fi
-
-    echo "Driver profile not available yet."
-    echo "Waiting ${SLEEP_SECONDS}s..."
-    sleep "$SLEEP_SECONDS"
+    UPLOAD_STATUS="$(echo "$UPLOAD_RESPONSE" | tail -n1)"
+    UPLOAD_BODY="$(echo "$UPLOAD_RESPONSE" | sed '$d')"
+    print_response "$UPLOAD_STATUS" "$UPLOAD_BODY"
+    if [[ "$UPLOAD_STATUS" != 2* ]]; then echo "ERROR: Upload failed for $document_type."; exit 1; fi
+    doc_id="$(extract_json "$UPLOAD_BODY" id documentId)"
+    if [[ -z "$doc_id" ]]; then echo "ERROR: No document ID returned for $document_type."; exit 1; fi
+    set_document_id "$document_type" "$doc_id"
 done
 
-if [[ -z "${DRIVER_ID:-}" ]]; then
-    echo
-    echo "ERROR: Driver profile was not created within the expected time."
-    echo
-    echo "Check Driver Service logs:"
-    echo "  docker compose logs driver-service --tail=100"
+# ============================================================
+# 6. Login ADMIN
+# ============================================================
+
+print_section "6. Logging in ADMIN"
+
+if [[ -z "${ADMIN_EMAIL:-}" || -z "${ADMIN_PASSWORD:-}" ]]; then
+    echo "ERROR: Set ADMIN_EMAIL and ADMIN_PASSWORD for a pre-provisioned ADMIN account."
     exit 1
 fi
 
-echo
-echo "============================================================"
-echo "DRIVER ID = $DRIVER_ID"
-echo "USER ID   = $DRIVER_USER_ID"
-echo "============================================================"
-
-# ============================================================
-# 5. Onboard DRIVER
-# ============================================================
-
-print_section "5. Onboarding DRIVER"
-
-DRIVER_ONBOARD_RESPONSE=$(
-    curl -sS \
-        -w '\n%{http_code}' \
-        -X PUT \
-        "$BASE_URL/api/v1/drivers/$DRIVER_ID/onboarding" \
-        -H "Authorization: Bearer $DRIVER_TOKEN" \
+ADMIN_LOGIN_RESPONSE=$(
+    curl -sS -w '\n%{http_code}' -X POST "$BASE_URL/api/v1/auth/login" \
         -H "Content-Type: application/json" \
-        -d '{
-            "licenseNumber": "'$(create_license)'",
-            "vehicle": {
-                "registrationNumber": "'$(create_registration)'",
-                "make": "Maruti",
-                "model": "Swift",
-                "color": "White",
-                "vehicleType": "HATCHBACK"
-            }
-        }'
+        -d "{\"email\": \"$ADMIN_EMAIL\", \"password\": \"$ADMIN_PASSWORD\"}"
 )
+ADMIN_LOGIN_STATUS="$(echo "$ADMIN_LOGIN_RESPONSE" | tail -n1)"
+ADMIN_LOGIN_BODY="$(echo "$ADMIN_LOGIN_RESPONSE" | sed '$d')"
+print_response "$ADMIN_LOGIN_STATUS" "$ADMIN_LOGIN_BODY"
+if [[ "$ADMIN_LOGIN_STATUS" != 2* ]]; then echo "ERROR: Admin login failed."; exit 1; fi
+ADMIN_TOKEN="$(extract_json "$ADMIN_LOGIN_BODY" accessToken token)"
+ADMIN_ROLE="$(extract_json "$ADMIN_LOGIN_BODY" role)"
+if [[ -z "$ADMIN_TOKEN" ]]; then echo "ERROR: Could not extract admin token."; exit 1; fi
+if [[ "$ADMIN_ROLE" != "ADMIN" ]]; then echo "ERROR: Expected ADMIN role, got '${ADMIN_ROLE:-NOT_RETURNED}'."; exit 1; fi
 
-DRIVER_ONBOARD_STATUS="$(echo "$DRIVER_ONBOARD_RESPONSE" | tail -n1)"
-DRIVER_ONBOARD_BODY="$(echo "$DRIVER_ONBOARD_RESPONSE" | sed '$d')"
-
-print_response \
-    "$DRIVER_ONBOARD_STATUS" \
-    "$DRIVER_ONBOARD_BODY"
-
-if [[ "$DRIVER_ONBOARD_STATUS" != 2* ]]; then
-    echo "ERROR: Driver onboarding failed."
+ADMIN_APPLICATION_LIST_RESPONSE=$(
+    curl -sS -w '\n%{http_code}' -X GET "$BASE_URL/api/v1/admin/driver-applications" \
+        -H "Authorization: Bearer $ADMIN_TOKEN"
+)
+ADMIN_APPLICATION_LIST_STATUS="$(echo "$ADMIN_APPLICATION_LIST_RESPONSE" | tail -n1)"
+if [[ "$ADMIN_APPLICATION_LIST_STATUS" != 2* ]]; then
+    echo "ERROR: Admin could not list driver applications."
+    echo "$ADMIN_APPLICATION_LIST_RESPONSE"
     exit 1
 fi
 
-echo
-echo "Driver onboarding successful."
+ADMIN_APPLICATION_DETAIL_RESPONSE=$(
+    curl -sS -w '\n%{http_code}' -X GET "$BASE_URL/api/v1/admin/driver-applications/$DRIVER_APPLICATION_ID" \
+        -H "Authorization: Bearer $ADMIN_TOKEN"
+)
+ADMIN_APPLICATION_DETAIL_STATUS="$(echo "$ADMIN_APPLICATION_DETAIL_RESPONSE" | tail -n1)"
+if [[ "$ADMIN_APPLICATION_DETAIL_STATUS" != 2* ]]; then
+    echo "ERROR: Admin could not retrieve driver application details."
+    echo "$ADMIN_APPLICATION_DETAIL_RESPONSE"
+    exit 1
+fi
+echo "Admin application list and detail endpoints passed."
 
 # ============================================================
-# 6. Set DRIVER AVAILABLE
+# 7. Admin verifies all uploaded documents
 # ============================================================
 
-print_section "6. Setting DRIVER AVAILABLE"
+print_section "7. Admin verifying DRIVER DOCUMENTS"
+
+for document_type in DRIVING_LICENSE IDENTITY_PROOF VEHICLE_REGISTRATION VEHICLE_INSURANCE VEHICLE_PHOTO; do
+    document_id="$(get_document_id "$document_type")"
+    REVIEW_RESPONSE=$(
+        curl -sS -w '\n%{http_code}' \
+            -X PATCH "$BASE_URL/api/v1/admin/driver-applications/$DRIVER_APPLICATION_ID/documents/$document_id" \
+            -H "Authorization: Bearer $ADMIN_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"status":"VERIFIED","reviewerNotes":"Automated local E2E test verification"}'
+    )
+    REVIEW_STATUS="$(echo "$REVIEW_RESPONSE" | tail -n1)"
+    REVIEW_BODY="$(echo "$REVIEW_RESPONSE" | sed '$d')"
+    print_response "$REVIEW_STATUS" "$REVIEW_BODY"
+    if [[ "$REVIEW_STATUS" != 2* ]]; then echo "ERROR: Could not verify $document_type."; exit 1; fi
+done
+
+# ============================================================
+# 8. Admin approves the driver application
+# ============================================================
+
+print_section "8. Admin approving DRIVER APPLICATION"
+
+APPROVAL_RESPONSE=$(
+    curl -sS -w '\n%{http_code}' \
+        -X POST "$BASE_URL/api/v1/admin/driver-applications/$DRIVER_APPLICATION_ID/approve" \
+        -H "Authorization: Bearer $ADMIN_TOKEN"
+)
+APPROVAL_STATUS="$(echo "$APPROVAL_RESPONSE" | tail -n1)"
+APPROVAL_BODY="$(echo "$APPROVAL_RESPONSE" | sed '$d')"
+print_response "$APPROVAL_STATUS" "$APPROVAL_BODY"
+if [[ "$APPROVAL_STATUS" != 2* ]]; then echo "ERROR: Driver application approval failed."; exit 1; fi
+APPROVED_APPLICATION_STATUS="$(extract_json "$APPROVAL_BODY" status)"
+if [[ "$APPROVED_APPLICATION_STATUS" != "APPROVED" ]]; then echo "ERROR: Expected APPROVED, got '${APPROVED_APPLICATION_STATUS:-NOT_RETURNED}'."; exit 1; fi
+
+# ============================================================
+# 9. Wait for Auth Service promotion and log in as DRIVER
+# ============================================================
+
+print_section "9. Waiting for DRIVER role promotion"
+
+DRIVER_TOKEN=""
+MAX_ATTEMPTS=30
+SLEEP_SECONDS=2
+for ((attempt=1; attempt<=MAX_ATTEMPTS; attempt++)); do
+    echo "Attempt $attempt/$MAX_ATTEMPTS: checking driver role..."
+    DRIVER_LOGIN_RESPONSE=$(
+        curl -sS -w '\n%{http_code}' -X POST "$BASE_URL/api/v1/auth/login" \
+            -H "Content-Type: application/json" \
+            -d "{\"email\": \"$DRIVER_EMAIL\", \"password\": \"$DRIVER_PASSWORD\"}"
+    )
+    DRIVER_LOGIN_STATUS="$(echo "$DRIVER_LOGIN_RESPONSE" | tail -n1)"
+    DRIVER_LOGIN_BODY="$(echo "$DRIVER_LOGIN_RESPONSE" | sed '$d')"
+    if [[ "$DRIVER_LOGIN_STATUS" == 2* ]]; then
+        DRIVER_ROLE="$(extract_json "$DRIVER_LOGIN_BODY" role)"
+        if [[ "$DRIVER_ROLE" == "DRIVER" ]]; then DRIVER_TOKEN="$(extract_json "$DRIVER_LOGIN_BODY" accessToken token)"; break; fi
+    fi
+    echo "Not promoted yet; waiting ${SLEEP_SECONDS}s..."
+    sleep "$SLEEP_SECONDS"
+done
+if [[ -z "$DRIVER_TOKEN" ]]; then
+    echo "ERROR: Auth Service did not promote the applicant to DRIVER."
+    echo "$DRIVER_LOGIN_BODY"
+    echo "Check Auth Service logs and driver.application.approved / driver.application.approved.dlt."
+    exit 1
+fi
+echo "Driver promoted and fresh DRIVER JWT acquired."
+
+# ============================================================
+# 10. Get operational DRIVER profile
+# ============================================================
+
+print_section "10. Getting operational DRIVER profile"
+
+DRIVER_GET_RESPONSE=$(
+    curl -sS -w '\n%{http_code}' -X GET "$BASE_URL/api/v1/drivers/me" \
+        -H "Authorization: Bearer $DRIVER_TOKEN"
+)
+DRIVER_GET_STATUS="$(echo "$DRIVER_GET_RESPONSE" | tail -n1)"
+DRIVER_GET_BODY="$(echo "$DRIVER_GET_RESPONSE" | sed '$d')"
+print_response "$DRIVER_GET_STATUS" "$DRIVER_GET_BODY"
+if [[ "$DRIVER_GET_STATUS" != 2* ]]; then echo "ERROR: Operational driver profile was not created."; exit 1; fi
+DRIVER_ID="$(extract_json "$DRIVER_GET_BODY" id)"
+if [[ -z "$DRIVER_ID" ]]; then echo "ERROR: Could not extract Driver ID."; exit 1; fi
+
+echo "Driver ID      : $DRIVER_ID"
+echo "Driver User ID : $DRIVER_USER_ID"
+echo "Application ID: $DRIVER_APPLICATION_ID"
+
+# ============================================================
+# 11. Set DRIVER AVAILABLE
+# ============================================================
+
+print_section "11. Setting DRIVER AVAILABLE"
 
 DRIVER_STATUS_RESPONSE=$(
-    curl -sS \
-        -w '\n%{http_code}' \
-        -X PATCH \
-        "$BASE_URL/api/v1/drivers/$DRIVER_ID/status" \
+    curl -sS -w '\n%{http_code}' -X PATCH "$BASE_URL/api/v1/drivers/me/status" \
         -H "Authorization: Bearer $DRIVER_TOKEN" \
         -H "Content-Type: application/json" \
-        -d '{
-            "status": "AVAILABLE"
-        }'
+        -d '{"status":"AVAILABLE"}'
 )
-
 DRIVER_STATUS_CODE="$(echo "$DRIVER_STATUS_RESPONSE" | tail -n1)"
 DRIVER_STATUS_BODY="$(echo "$DRIVER_STATUS_RESPONSE" | sed '$d')"
-
-print_response \
-    "$DRIVER_STATUS_CODE" \
-    "$DRIVER_STATUS_BODY"
-
-if [[ "$DRIVER_STATUS_CODE" != 2* ]]; then
-    echo "ERROR: Could not set driver AVAILABLE."
-    exit 1
-fi
-
-echo
+print_response "$DRIVER_STATUS_CODE" "$DRIVER_STATUS_BODY"
+if [[ "$DRIVER_STATUS_CODE" != 2* ]]; then echo "ERROR: Could not set driver AVAILABLE."; exit 1; fi
 echo "Driver is AVAILABLE."
 
 # ============================================================
-# 7. Register RIDER
+# 12. Register RIDER
 # ============================================================
 
-print_section "7. Registering RIDER"
+print_section "12. Registering RIDER"
 
 RIDER_REGISTER_RESPONSE=$(
     curl -sS \
@@ -352,8 +561,7 @@ RIDER_REGISTER_RESPONSE=$(
             \"name\": \"$RIDER_NAME\",
             \"email\": \"$RIDER_EMAIL\",
             \"password\": \"$RIDER_PASSWORD\",
-            \"phone\": \"+91$(create_phone)\",
-            \"role\": \"RIDER\"
+            \"phone\": \"+91$(create_phone)\"
         }"
 )
 
@@ -377,10 +585,10 @@ echo
 echo "Rider userId: ${RIDER_USER_ID:-NOT_RETURNED}"
 
 # ============================================================
-# 8. Login RIDER
+# 13. Login RIDER
 # ============================================================
 
-print_section "8. Logging in RIDER"
+print_section "13. Logging in RIDER"
 
 RIDER_LOGIN_RESPONSE=$(
     curl -sS \
@@ -419,10 +627,10 @@ echo
 echo "Rider JWT acquired."
 
 # ============================================================
-# 9. Set DRIVER LOCATION
+# 14. Set DRIVER LOCATION
 # ============================================================
 
-print_section "9. Setting DRIVER LOCATION"
+print_section "14. Setting DRIVER LOCATION"
 
 MAX_ATTEMPTS=15
 SLEEP_SECONDS=1
@@ -472,92 +680,10 @@ done
 
 
 # # ============================================================
-# # 10. Register RIDER
-# # ============================================================
-
-# print_section "10. Registering RIDER"
-
-# RIDER_REGISTER_RESPONSE=$(
-#     curl -sS \
-#         -w '\n%{http_code}' \
-#         -X POST \
-#         "$BASE_URL/api/v1/auth/register" \
-#         -H "Content-Type: application/json" \
-#         -d "{
-#             \"name\": \"$RIDER_NAME\",
-#             \"email\": \"$RIDER_EMAIL\",
-#             \"password\": \"$RIDER_PASSWORD\",
-#             \"phone\": \"+91$(create_phone)\",
-#             \"role\": \"RIDER\"
-#         }"
-# )
-
-# RIDER_REGISTER_STATUS="$(echo "$RIDER_REGISTER_RESPONSE" | tail -n1)"
-# RIDER_REGISTER_BODY="$(echo "$RIDER_REGISTER_RESPONSE" | sed '$d')"
-
-# print_response \
-#     "$RIDER_REGISTER_STATUS" \
-#     "$RIDER_REGISTER_BODY"
-
-# if [[ "$RIDER_REGISTER_STATUS" != 2* ]]; then
-#     echo "ERROR: Rider registration failed."
-#     exit 1
-# fi
-
-# RIDER_USER_ID="$(
-#     extract_json "$RIDER_REGISTER_BODY" userId id
-# )"
-
-# echo
-# echo "Rider userId: ${RIDER_USER_ID:-NOT_RETURNED}"
-
-# ============================================================
-# 11. Login RIDER
+# 15. Create TRIP
 # ============================================================
 
-print_section "11. Logging in RIDER"
-
-RIDER_LOGIN_RESPONSE=$(
-    curl -sS \
-        -w '\n%{http_code}' \
-        -X POST \
-        "$BASE_URL/api/v1/auth/login" \
-        -H "Content-Type: application/json" \
-        -d "{
-            \"email\": \"$RIDER_EMAIL\",
-            \"password\": \"$RIDER_PASSWORD\"
-        }"
-)
-
-RIDER_LOGIN_STATUS="$(echo "$RIDER_LOGIN_RESPONSE" | tail -n1)"
-RIDER_LOGIN_BODY="$(echo "$RIDER_LOGIN_RESPONSE" | sed '$d')"
-
-print_response \
-    "$RIDER_LOGIN_STATUS" \
-    "$RIDER_LOGIN_BODY"
-
-if [[ "$RIDER_LOGIN_STATUS" != 2* ]]; then
-    echo "ERROR: Rider login failed."
-    exit 1
-fi
-
-RIDER_TOKEN="$(
-    extract_json "$RIDER_LOGIN_BODY" accessToken token
-)"
-
-if [[ -z "${RIDER_TOKEN:-}" ]]; then
-    echo "ERROR: Could not extract rider access token."
-    exit 1
-fi
-
-echo
-echo "Rider JWT acquired."
-
-# ============================================================
-# 12. Create TRIP
-# ============================================================
-
-print_section "12. Creating TRIP"
+print_section "15. Creating TRIP"
 
 MAX_ATTEMPTS=15
 SLEEP_SECONDS=1
@@ -679,10 +805,10 @@ wait_for_trip_status() {
 }
 
 # ============================================================
-# 13. Wait for DRIVER_ASSIGNED
+# 16. Wait for DRIVER_ASSIGNED
 # ============================================================
 
-print_section "13. Waiting for DRIVER ASSIGNMENT"
+print_section "16. Waiting for DRIVER ASSIGNMENT"
 
 wait_for_trip_status "DRIVER_ASSIGNED" 30 1
 
@@ -690,10 +816,10 @@ echo
 echo "Driver assigned successfully."
 
 # ============================================================
-# 14. DRIVER ACCEPTS TRIP
+# 17. DRIVER ACCEPTS TRIP
 # ============================================================
 
-print_section "14. DRIVER ACCEPTING TRIP"
+print_section "17. DRIVER ACCEPTING TRIP"
 
 DRIVER_ACCEPT_RESPONSE=$(
     curl -sS \
@@ -719,10 +845,10 @@ echo
 echo "Driver accepted trip."
 
 # ============================================================
-# 15. Wait for DRIVER_ARRIVING
+# 18. Wait for DRIVER_ARRIVING
 # ============================================================
 
-print_section "15. Waiting for DRIVER_ARRIVING"
+print_section "18. Waiting for DRIVER_ARRIVING"
 
 wait_for_trip_status "DRIVER_ARRIVING" 30 1
 
@@ -730,10 +856,10 @@ echo
 echo "Trip is now DRIVER_ARRIVING."
 
 # ============================================================
-# 16. DRIVER ARRIVES
+# 19. DRIVER ARRIVES
 # ============================================================
 
-print_section "16. DRIVER ARRIVING AT PICKUP"
+print_section "19. DRIVER ARRIVING AT PICKUP"
 
 DRIVER_ARRIVE_RESPONSE=$(
     curl -sS \
@@ -759,10 +885,10 @@ echo
 echo "Driver arrived at pickup."
 
 # ============================================================
-# 17. Wait for DRIVER_ARRIVED
+# 20. Wait for DRIVER_ARRIVED
 # ============================================================
 
-print_section "17. Waiting for DRIVER_ARRIVED"
+print_section "20. Waiting for DRIVER_ARRIVED"
 
 wait_for_trip_status "DRIVER_ARRIVED" 30 1
 
@@ -770,10 +896,10 @@ echo
 echo "Trip is now DRIVER_ARRIVED."
 
 # ============================================================
-# 18. DRIVER STARTS TRIP
+# 21. DRIVER STARTS TRIP
 # ============================================================
 
-print_section "18. DRIVER STARTING TRIP"
+print_section "21. DRIVER STARTING TRIP"
 
 DRIVER_START_RESPONSE=$(
     curl -sS \
@@ -799,10 +925,10 @@ echo
 echo "Driver started trip."
 
 # ============================================================
-# 19. Wait for TRIP_STARTED
+# 22. Wait for TRIP_STARTED
 # ============================================================
 
-print_section "19. Waiting for TRIP_STARTED"
+print_section "22. Waiting for TRIP_STARTED"
 
 wait_for_trip_status "TRIP_STARTED" 30 1
 
@@ -810,10 +936,10 @@ echo
 echo "Trip is now TRIP_STARTED."
 
 # ============================================================
-# 20. DRIVER COMPLETES TRIP
+# 23. DRIVER COMPLETES TRIP
 # ============================================================
 
-print_section "20. DRIVER COMPLETING TRIP"
+print_section "23. DRIVER COMPLETING TRIP"
 
 # Give the trip a small non-zero duration so pricing has a realistic
 # duration value.
@@ -843,10 +969,10 @@ echo
 echo "Driver completed trip."
 
 # ============================================================
-# 21. Wait for TRIP_COMPLETED
+# 24. Wait for TRIP_COMPLETED
 # ============================================================
 
-print_section "21. Waiting for TRIP_COMPLETED"
+print_section "24. Waiting for TRIP_COMPLETED"
 
 wait_for_trip_status "TRIP_COMPLETED" 30 1
 
@@ -854,10 +980,10 @@ echo
 echo "Trip completed."
 
 # ============================================================
-# 22. Wait for FARE
+# 25. Wait for FARE
 # ============================================================
 
-print_section "22. Waiting for FARE"
+print_section "25. Waiting for FARE"
 
 FARE_BODY=""
 FARE_TOTAL=""
@@ -904,10 +1030,10 @@ echo
 echo "Total fare: $FARE_TOTAL"
 
 # ============================================================
-# 23. Wait for PAYMENT RECORD
+# 26. Wait for PAYMENT RECORD
 # ============================================================
 
-print_section "23. Waiting for PAYMENT RECORD"
+print_section "26. Waiting for PAYMENT RECORD"
 
 PAYMENT_ID=""
 PAYMENT_STATUS=""
@@ -954,10 +1080,10 @@ echo "Payment ID: $PAYMENT_ID"
 echo "Payment status: $PAYMENT_STATUS"
 
 # ============================================================
-# 24. Initiate PAYMENT
+# 27. Initiate PAYMENT
 # ============================================================
 
-print_section "24. Initiating PAYMENT"
+print_section "27. Initiating PAYMENT"
 
 PAYMENT_INITIATE_RESPONSE=$(
     curl -sS \
@@ -991,10 +1117,10 @@ echo
 echo "Payment after initiation: ${PAYMENT_STATUS:-UNKNOWN}"
 
 # ============================================================
-# 25. Simulate successful MOCK PAYMENT WEBHOOK
+# 28. Simulate successful MOCK PAYMENT WEBHOOK
 # ============================================================
 
-print_section "25. Sending MOCK PAYMENT SUCCESS webhook"
+print_section "28. Sending MOCK PAYMENT SUCCESS webhook"
 
 # The mock provider generates providerPaymentId as:
 #   mock_<payment idempotency key>
@@ -1061,10 +1187,10 @@ fi
 echo "Mock payment SUCCESS webhook accepted."
 
 # ============================================================
-# 26. Wait for PAYMENT SUCCESS
+# 29. Wait for PAYMENT SUCCESS
 # ============================================================
 
-print_section "26. Waiting for PAYMENT SUCCESS"
+print_section "29. Waiting for PAYMENT SUCCESS"
 
 PAYMENT_SUCCESS=false
 
@@ -1122,10 +1248,10 @@ echo "Payment succeeded."
 
 
 # ============================================================
-# 27. Verify TRIP PAYMENT PROJECTION (WITH RETRIES)
+# 30. Verify TRIP PAYMENT PROJECTION (WITH RETRIES)
 # ============================================================
 
-print_section "27. Verifying TRIP PAYMENT PROJECTION"
+print_section "30. Verifying TRIP PAYMENT PROJECTION"
 
 MAX_RETRIES=15
 RETRY_INTERVAL=2
@@ -1205,10 +1331,10 @@ echo "Amount     : $TRIP_PAYMENT_AMOUNT"
 echo "Status     : $TRIP_PAYMENT_STATUS"
 
 # ============================================================
-# 28. FINAL TRIP VERIFICATION
+# 31. FINAL TRIP VERIFICATION
 # ============================================================
 
-print_section "28. Final TRIP Verification"
+print_section "31. Final TRIP Verification"
 
 FINAL_TRIP_RESPONSE=$(
     curl -sS \
@@ -1263,6 +1389,7 @@ echo "Driver"
 echo "  Email       : $DRIVER_EMAIL"
 echo "  User ID     : ${DRIVER_USER_ID:-N/A}"
 echo "  Driver ID   : $DRIVER_ID"
+echo "  Application : $DRIVER_APPLICATION_ID"
 
 echo
 echo "Rider"

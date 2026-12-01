@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.loadbalancer.LoadBalancerClient;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -33,6 +34,7 @@ class LocationServiceClientTest {
         private UUID driverId;
         private AtomicInteger requestCount;
         private AtomicReference<String> requestPath;
+        private AtomicReference<String> internalTokenHeader;
 
         @BeforeEach
         void setUp() throws IOException {
@@ -41,6 +43,7 @@ class LocationServiceClientTest {
                 driverId = UUID.randomUUID();
                 requestCount = new AtomicInteger();
                 requestPath = new AtomicReference<>();
+                internalTokenHeader = new AtomicReference<>();
 
                 server = HttpServer.create(
                                 new InetSocketAddress("127.0.0.1", 0), 0);
@@ -49,6 +52,9 @@ class LocationServiceClientTest {
                         requestCount.incrementAndGet();
                         requestPath.set(
                                         exchange.getRequestURI().toString());
+                        internalTokenHeader.set(
+                                        exchange.getRequestHeaders()
+                                                        .getFirst("X-Internal-Service-Token"));
 
                         byte[] response = """
                                         [{"driverId":"%s","distanceKm":1.2}]
@@ -79,7 +85,8 @@ class LocationServiceClientTest {
 
                 locationServiceClient = new LocationServiceClient(
                                 loadBalancerClient,
-                                RestClient.builder());
+                                RestClient.builder(),
+                                "test-internal-service-token");
         }
 
         @AfterEach
@@ -108,6 +115,8 @@ class LocationServiceClientTest {
 
                 assertThat(requestPath.get())
                                 .startsWith("/api/v1/internal/drivers/nearby?");
+                assertThat(internalTokenHeader.get())
+                                .isEqualTo("test-internal-service-token");
 
                 assertThat(requestPath.get())
                                 .contains("latitude=12.9716");
@@ -138,7 +147,7 @@ class LocationServiceClientTest {
         }
 
         @Test
-        void findNearbyDrivers_shouldReturnEmptyListWhenHttpRequestFails()
+        void findNearbyDrivers_shouldThrowWhenHttpRequestFails()
                         throws IOException {
 
                 server.removeContext("/");
@@ -154,11 +163,11 @@ class LocationServiceClientTest {
                         exchange.close();
                 });
 
-                List<NearbyDriverResponse> result = locationServiceClient.findNearbyDrivers(
-                                12.9716, 77.5946, 5.0);
+                assertThrows(
+                                RestClientException.class,
+                                () -> locationServiceClient.findNearbyDrivers(
+                                                12.9716, 77.5946, 5.0));
 
-                assertThat(result).isEmpty();
-                assertThat(requestCount.get()).isEqualTo(1);
         }
 
         @Test

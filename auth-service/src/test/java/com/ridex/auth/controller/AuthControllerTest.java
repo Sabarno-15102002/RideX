@@ -28,7 +28,7 @@ class AuthControllerTest {
         void register_shouldReturnCreated() {
                 RegisterRequest request = new RegisterRequest(
                                 "Test Rider", "rider@test.com", "Password123",
-                                "9876543210", UserRole.RIDER);
+                                "9876543210");
 
                 RegisterResponse response = new RegisterResponse(
                                 UUID.randomUUID(), "Test Rider",
@@ -94,7 +94,7 @@ class AuthControllerTest {
         void register_shouldPropagateServiceException() {
                 RegisterRequest request = new RegisterRequest(
                                 "Test Rider", "rider@test.com", "Password123",
-                                "9876543210", UserRole.RIDER);
+                                "9876543210");
 
                 when(authService.register(request))
                                 .thenThrow(new RuntimeException("Registration failed"));
@@ -102,4 +102,31 @@ class AuthControllerTest {
                 assertThrows(RuntimeException.class,
                                 () -> authController.register(request));
         }
+
+        @Test
+        void registerDriver_shouldReturnCreated() {
+
+                DriverRegisterRequest request = new DriverRegisterRequest(
+                                "John Driver",
+                                "driver@example.com",
+                                "SecurePassword123!",
+                                "+919876543210");
+
+                RegisterResponse response = new RegisterResponse(
+                                UUID.randomUUID(),
+                                "John Driver",
+                                "driver@example.com",
+                                UserRole.DRIVER_APPLICANT);
+
+                when(authService.registerDriver(request))
+                                .thenReturn(response);
+
+                var result = authController.registerDriver(request);
+
+                assertEquals(HttpStatus.CREATED, result.getStatusCode());
+                assertEquals(response, result.getBody());
+
+                verify(authService).registerDriver(request);
+        }
+
 }

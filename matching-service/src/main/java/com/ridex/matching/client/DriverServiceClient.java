@@ -3,6 +3,7 @@ package com.ridex.matching.client;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.loadbalancer.LoadBalancerClient;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -21,21 +22,23 @@ public class DriverServiceClient {
 
         private final LoadBalancerClient loadBalancerClient;
         private final RestClient restClient;
+        private final String internalServiceToken;
 
         public DriverServiceClient(
-                LoadBalancerClient loadBalancerClient,
-                RestClient.Builder restClientBuilder) {
-                
-                this.loadBalancerClient = loadBalancerClient;
+                        LoadBalancerClient loadBalancerClient,
+                        RestClient.Builder restClientBuilder,
+                        @Value("${security.internal-service.token}") String internalServiceToken) {
 
-                JdkClientHttpRequestFactory requestFactory =
-                        new JdkClientHttpRequestFactory();
+                this.loadBalancerClient = loadBalancerClient;
+                this.internalServiceToken = internalServiceToken;
+
+                JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory();
 
                 requestFactory.setReadTimeout(Duration.ofSeconds(2));
 
                 this.restClient = restClientBuilder
-                        .requestFactory(requestFactory)
-                        .build();
+                                .requestFactory(requestFactory)
+                                .build();
         }
 
         public boolean reserveDriver(UUID driverId, UUID tripId) {
@@ -47,14 +50,16 @@ public class DriverServiceClient {
                                         "No available driver-service instance");
                 }
 
-                DriverReservationResponse response = null;
                 try {
-                        response = restClient
+                        DriverReservationResponse response = restClient
                                         .post()
                                         .uri(
-                                                        instance.getUri() +
-                                                                        "/api/v1/internal/drivers/{driverId}/reservations",
+                                                        instance.getUri()
+                                                                        + "/api/v1/internal/drivers/{driverId}/reservations",
                                                         driverId)
+                                        .header(
+                                                        "X-Internal-Service-Token",
+                                                        internalServiceToken)
                                         .body(new ReserveDriverRequest(tripId))
                                         .retrieve()
                                         .body(DriverReservationResponse.class);
@@ -64,15 +69,17 @@ public class DriverServiceClient {
                                         response,
                                         instance.getInstanceId());
 
+                        return response != null && response.reserved();
+
                 } catch (RestClientException ex) {
                         log.error(
-                                        "Driver service call failed for driverId={}",
+                                        "Driver reservation failed. driverId={}, tripId={}, instance={}, error={}",
                                         driverId,
-                                        ex);
+                                        tripId,
+                                        instance.getInstanceId(),
+                                        ex.getMessage());
 
                         return false;
                 }
-
-                return response != null && response.reserved();
         }
 }

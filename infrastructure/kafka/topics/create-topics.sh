@@ -67,6 +67,8 @@ create_topic "payment.refunded" 3
 create_topic "payment.refunded.DLT" 3
 create_topic "payment.created" 3
 create_topic "payment.created.DLT" 3
+create_topic "driver.application.approved" 3
+create_topic "driver.application.approved.DLT" 3
 create_topic "ridex.lag.test" 1
 
 # Configure dead-letter topics to retain messages for 14 days.
@@ -89,7 +91,8 @@ for topic in \
     payment.succeeded.DLT \
     payment.failed.DLT \
     payment.refunded.DLT \
-    payment.created.DLT
+    payment.created.DLT \
+    driver.application.approved.DLT
 do
     configure_topic_retention "$topic" "$DLT_RETENTION_MS"
 done

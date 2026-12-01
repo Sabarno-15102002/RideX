@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.ridex.auth.config.JwtProvider;
+import com.ridex.auth.dto.request.DriverRegisterRequest;
 import com.ridex.auth.dto.request.LoginRequest;
 import com.ridex.auth.dto.request.RegisterRequest;
 import com.ridex.auth.dto.response.LoginResponse;
@@ -57,10 +58,6 @@ public class AuthServiceImpl implements AuthService {
                                         "Phone number is already registered");
                 }
 
-                if (request.role() == UserRole.ADMIN) {
-                        throw new IllegalArgumentException("Admin registration is not allowed");
-                }
-
                 User user = User.builder()
                                 .id(UUID.randomUUID())
                                 .name(request.name())
@@ -69,7 +66,7 @@ public class AuthServiceImpl implements AuthService {
                                 .passwordHash(
                                                 passwordEncoder.encode(
                                                                 request.password()))
-                                .role(request.role() != null ? request.role() : UserRole.RIDER)
+                                .role(UserRole.RIDER)
                                 .status(UserStatus.ACTIVE)
                                 .createdAt(Instant.now())
                                 .updatedAt(Instant.now())
@@ -109,9 +106,8 @@ public class AuthServiceImpl implements AuthService {
                 }
 
                 if (user.getStatus() != UserStatus.ACTIVE) {
-
                         throw new InvalidCredentialsException(
-                                        "User account is not active");
+                                        "Invalid email or password");
                 }
 
                 String accessToken = jwtService.generateToken(user);
@@ -178,4 +174,44 @@ public class AuthServiceImpl implements AuthService {
 
                 refreshTokenService.revokeAll(userId);
         }
+
+        @Override
+        @Transactional
+        public RegisterResponse registerDriver(DriverRegisterRequest request) {
+
+                if (userRepository.existsByEmail(request.email())) {
+                        throw new ResourceAlreadyExistsException(
+                                        "Email is already registered");
+                }
+
+                if (request.phone() != null &&
+                                userRepository.existsByPhone(request.phone())) {
+
+                        throw new ResourceAlreadyExistsException(
+                                        "Phone number is already registered");
+                }
+
+                Instant now = Instant.now();
+
+                User user = User.builder()
+                                .id(UUID.randomUUID())
+                                .name(request.name())
+                                .email(request.email())
+                                .phone(request.phone())
+                                .passwordHash(passwordEncoder.encode(request.password()))
+                                .role(UserRole.DRIVER_APPLICANT)
+                                .status(UserStatus.ACTIVE)
+                                .createdAt(now)
+                                .updatedAt(now)
+                                .build();
+
+                userRepository.save(user);
+
+                return new RegisterResponse(
+                                user.getId(),
+                                user.getName(),
+                                user.getEmail(),
+                                user.getRole());
+        }
+
 }

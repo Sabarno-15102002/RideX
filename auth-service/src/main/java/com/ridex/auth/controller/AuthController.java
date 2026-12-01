@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.ridex.auth.dto.request.DriverRegisterRequest;
 import com.ridex.auth.dto.request.LoginRequest;
 import com.ridex.auth.dto.request.LogoutRequest;
 import com.ridex.auth.dto.request.RefreshTokenRequest;
@@ -24,45 +25,50 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class AuthController {
 
-    private final AuthService authService;
+        private final AuthService authService;
 
-    @PostMapping("/register")
-    public ResponseEntity<RegisterResponse> register(
-            @Valid @RequestBody RegisterRequest request) {
+        @PostMapping("/register")
+        public ResponseEntity<RegisterResponse> register(
+                        @Valid @RequestBody RegisterRequest request) {
 
-        return ResponseEntity
-                .status(HttpStatus.CREATED)
-                .body(authService.register(request));
-    }
+                return ResponseEntity
+                                .status(HttpStatus.CREATED)
+                                .body(authService.register(request));
+        }
 
-    @PostMapping("/login")
-    public ResponseEntity<LoginResponse> login(
-            @Valid @RequestBody LoginRequest request) {
+        @PostMapping("/login")
+        public ResponseEntity<LoginResponse> login(
+                        @Valid @RequestBody LoginRequest request) {
 
-        return ResponseEntity.ok(
-                authService.login(request)
-        );
-    }
+                return ResponseEntity.ok(
+                                authService.login(request));
+        }
 
-    @PostMapping("/refresh")
-    public ResponseEntity<RefreshTokenResponse> refresh(
-            @Valid @RequestBody RefreshTokenRequest request
-    ) {
+        @PostMapping("/refresh")
+        public ResponseEntity<RefreshTokenResponse> refresh(
+                        @Valid @RequestBody RefreshTokenRequest request) {
 
-        return ResponseEntity.ok(
-                authService.refresh(request.refreshToken())
-        );
-    }
+                return ResponseEntity.ok(
+                                authService.refresh(request.refreshToken()));
+        }
 
-    @PostMapping("/logout")
-    public ResponseEntity<Void> logout(
-            @Valid @RequestBody LogoutRequest request
-    ) {
+        @PostMapping("/logout")
+        public ResponseEntity<Void> logout(
+                        @Valid @RequestBody LogoutRequest request) {
 
-        authService.logout(
-                request.refreshToken()
-        );
+                authService.logout(
+                                request.refreshToken());
 
-        return ResponseEntity.noContent().build();
-    }
+                return ResponseEntity.noContent().build();
+        }
+
+        @PostMapping("/driver/register")
+        public ResponseEntity<RegisterResponse> registerDriver(
+                        @Valid @RequestBody DriverRegisterRequest request) {
+
+                return ResponseEntity
+                                .status(HttpStatus.CREATED)
+                                .body(authService.registerDriver(request));
+        }
+
 }

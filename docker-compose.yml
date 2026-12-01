@@ -6,6 +6,7 @@ services:
       - "8080:8080"
     environment:
       SPRING_PROFILES_ACTIVE: docker
+      JWT_SECRET: ${JWT_SECRET}
 
   auth-service:
     build:
@@ -14,6 +15,7 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: docker
       EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET}
     depends_on:
       auth-db:
         condition: service_healthy
@@ -21,6 +23,8 @@ services:
         condition: service_started
       eureka-server:
         condition: service_healthy
+    ports:
+      - "8081:8081"
 
   rider-service:
     build:
@@ -29,6 +33,7 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: docker
       EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET}
     depends_on:
       rider-db:
         condition: service_healthy
@@ -45,6 +50,14 @@ services:
       SPRING_PROFILES_ACTIVE: docker
       EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
       RIDEX_KAFKA_DLT_TEST_ENABLED: "true"
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+      MINIO_REGION: us-east-1
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET}
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
     depends_on:
       driver-db:
         condition: service_healthy
@@ -52,6 +65,10 @@ services:
         condition: service_started
       eureka-server:
         condition: service_healthy
+      minio:
+        condition: service_started
+    ports:
+      - "8083:8083"
 
   location-service:
     build:
@@ -60,6 +77,9 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: docker
       EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+
     depends_on:
       kafka:
         condition: service_started
@@ -75,6 +95,7 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: docker
       EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET}
     depends_on:
       trip-db:
         condition: service_healthy
@@ -90,6 +111,8 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: docker
       EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
     depends_on:
       matching-db:
         condition: service_healthy
@@ -109,6 +132,8 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: docker
       EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
     depends_on:
       pricing-db:
         condition: service_healthy
@@ -124,6 +149,8 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: docker
       EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
     depends_on:
       payment-db:
         condition: service_healthy
@@ -457,6 +484,23 @@ services:
       - "4318:4318"
     restart: unless-stopped
 
+  # =========================
+  # MinIO
+  # =========================
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: ridex-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+
 volumes:
   auth_db_data:
   rider_db_data:
@@ -472,3 +516,4 @@ volumes:
   loki_data:
   alloy_data:
   tempo_data:
+  minio_data:

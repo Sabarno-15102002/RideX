@@ -3,6 +3,7 @@ package com.ridex.driver.service.utilities;
 import org.springframework.stereotype.Service;
 
 import com.ridex.driver.entity.OutboxEvent;
+import com.ridex.driver.event.DriverApplicationApprovedEvent;
 import com.ridex.driver.event.DriverArrivedEvent;
 import com.ridex.driver.event.DriverRideAcceptedEvent;
 import com.ridex.driver.event.DriverRideExpiredEvent;
@@ -34,7 +35,7 @@ public class OutboxEventService {
         outboxEventRepository.save(outboxEvent);
     }
 
-    public void saveDriverRideAcceptedEvent(DriverRideAcceptedEvent event){
+    public void saveDriverRideAcceptedEvent(DriverRideAcceptedEvent event) {
         OutboxEvent outboxEvent = OutboxEvent.builder()
                 .aggregateType("DRIVER")
                 .aggregateId(event.driverId())
@@ -45,7 +46,7 @@ public class OutboxEventService {
         outboxEventRepository.save(outboxEvent);
     }
 
-    public void saveDriverRideRejectedEvent(DriverRideRejectedEvent event){
+    public void saveDriverRideRejectedEvent(DriverRideRejectedEvent event) {
         OutboxEvent outboxEvent = OutboxEvent.builder()
                 .aggregateType("DRIVER")
                 .aggregateId(event.driverId())
@@ -56,7 +57,7 @@ public class OutboxEventService {
         outboxEventRepository.save(outboxEvent);
     }
 
-    public void saveDriverRideExpiredEvent(DriverRideExpiredEvent event){
+    public void saveDriverRideExpiredEvent(DriverRideExpiredEvent event) {
         OutboxEvent outboxEvent = OutboxEvent.builder()
                 .aggregateType("DRIVER")
                 .aggregateId(event.driverId())
@@ -67,7 +68,7 @@ public class OutboxEventService {
         outboxEventRepository.save(outboxEvent);
     }
 
-    public void saveDriverArrivedEvent(DriverArrivedEvent event){
+    public void saveDriverArrivedEvent(DriverArrivedEvent event) {
         OutboxEvent outboxEvent = OutboxEvent.builder()
                 .aggregateType("DRIVER")
                 .aggregateId(event.driverId())
@@ -78,7 +79,7 @@ public class OutboxEventService {
         outboxEventRepository.save(outboxEvent);
     }
 
-    public void saveDriverTripStartedEvent(DriverTripStartedEvent event){
+    public void saveDriverTripStartedEvent(DriverTripStartedEvent event) {
         OutboxEvent outboxEvent = OutboxEvent.builder()
                 .aggregateType("DRIVER")
                 .aggregateId(event.driverId())
@@ -89,7 +90,7 @@ public class OutboxEventService {
         outboxEventRepository.save(outboxEvent);
     }
 
-    public void saveDriverTripCompletedEvent(DriverTripCompletedEvent event){
+    public void saveDriverTripCompletedEvent(DriverTripCompletedEvent event) {
         OutboxEvent outboxEvent = OutboxEvent.builder()
                 .aggregateType("DRIVER")
                 .aggregateId(event.driverId())
@@ -99,4 +100,17 @@ public class OutboxEventService {
 
         outboxEventRepository.save(outboxEvent);
     }
+
+    public void saveDriverApplicationApprovedEvent(DriverApplicationApprovedEvent event) {
+
+        OutboxEvent outboxEvent = OutboxEvent.builder()
+                .aggregateType("DRIVER_APPLICATION")
+                .aggregateId(event.applicationId())
+                .eventType("DRIVER_APPLICATION_APPROVED")
+                .payload(eventSerializer.serialize(event))
+                .build();
+
+        outboxEventRepository.save(outboxEvent);
+    }
+
 }

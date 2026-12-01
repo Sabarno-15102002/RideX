@@ -48,8 +48,12 @@ management:
       export:
         enabled: false
 jwt:
-  secret: ${JWT_SECRET:change-this-secret-key-to-a-long-random-value}
+  secret: ${JWT_SECRET}
   expiration-ms: ${JWT_EXPIRATION_MS:900000}
+
+security:
+  internal-service:
+    token: ${INTERNAL_SERVICE_TOKEN}
 
 ridex:
   location:

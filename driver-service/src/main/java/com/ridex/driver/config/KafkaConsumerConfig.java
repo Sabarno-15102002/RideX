@@ -14,9 +14,7 @@ import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JsonDeserializer;
-
 import com.ridex.driver.event.TripCompletedEvent;
-import com.ridex.driver.event.UserRegisteredEvent;
 
 @Configuration
 public class KafkaConsumerConfig {
@@ -68,18 +66,6 @@ public class KafkaConsumerConfig {
         }
 
         @Bean
-        public ConsumerFactory<String, UserRegisteredEvent> userRegisteredConsumerFactory() {
-
-                Map<String, Object> config = consumerProperties();
-
-                config.put(
-                                JsonDeserializer.VALUE_DEFAULT_TYPE,
-                                UserRegisteredEvent.class);
-
-                return new DefaultKafkaConsumerFactory<>(config);
-        }
-
-        @Bean
         public ConsumerFactory<String, TripCompletedEvent> tripCompletedConsumerFactory() {
 
                 Map<String, Object> config = consumerProperties();
@@ -89,19 +75,6 @@ public class KafkaConsumerConfig {
                                 TripCompletedEvent.class);
 
                 return new DefaultKafkaConsumerFactory<>(config);
-        }
-
-        @Bean
-        public ConcurrentKafkaListenerContainerFactory<String, UserRegisteredEvent> driverRegisteredKafkaListenerContainerFactory(
-                        ConsumerFactory<String, UserRegisteredEvent> consumerFactory,
-                        DefaultErrorHandler errorHandler) {
-
-                ConcurrentKafkaListenerContainerFactory<String, UserRegisteredEvent> factory = new ConcurrentKafkaListenerContainerFactory<>();
-
-                factory.setConsumerFactory(consumerFactory);
-                factory.setCommonErrorHandler(errorHandler);
-                enableObservation(factory);
-                return factory;
         }
 
         @Bean

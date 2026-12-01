@@ -1,9 +1,20 @@
+
 package com.ridex.driver.controller;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.*;
+
+import java.math.BigDecimal;
+import java.util.UUID;
+
 import com.ridex.driver.dto.AuthenticatedUser;
-import com.ridex.driver.dto.request.*;
-import com.ridex.driver.dto.response.*;
-import com.ridex.driver.service.*;
+import com.ridex.driver.dto.request.UpdateDriverRequest;
+import com.ridex.driver.dto.request.UpdateDriverStatusRequest;
+import com.ridex.driver.dto.request.UpdateVehicleRequest;
+import com.ridex.driver.dto.response.DriverResponse;
+import com.ridex.driver.dto.response.VehicleResponse;
+import com.ridex.driver.service.DriverService;
+import com.ridex.driver.service.DriverTripService;
 import com.ridex.driver.utilities.DriverStatus;
 import com.ridex.driver.utilities.VehicleType;
 
@@ -12,47 +23,41 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-import java.math.BigDecimal;
-import java.util.UUID;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
-
-@ExtendWith(org.mockito.junit.jupiter.MockitoExtension.class)
+@ExtendWith(MockitoExtension.class)
 class DriverControllerTest {
 
-    @org.mockito.Mock
-    private DriverOnboardingService driverOnboardingService;
-
-    @org.mockito.Mock
+    @Mock
     private DriverService driverService;
 
-    @org.mockito.Mock
+    @Mock
     private DriverTripService driverTripService;
 
     private DriverController controller;
 
-    private UUID driverId;
+    private UUID userId;
     private UUID tripId;
 
     @BeforeEach
     void setUp() {
+
         controller = new DriverController(
-                driverOnboardingService,
                 driverService,
                 driverTripService);
 
-        driverId = UUID.randomUUID();
+        userId = UUID.randomUUID();
         tripId = UUID.randomUUID();
 
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(
-                        new AuthenticatedUser(driverId, "DRIVER"),
+                        new AuthenticatedUser(userId, "DRIVER"),
                         null));
     }
 
@@ -62,144 +67,179 @@ class DriverControllerTest {
     }
 
     @Test
-    void onboardDriver_shouldReturnNoContent() {
-        DriverOnboardingRequest request = new DriverOnboardingRequest("LICENSE-123", null);
-
-        ResponseEntity<Void> response = controller.onboardDriver(driverId, request);
-
-        assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
-        verify(driverOnboardingService).onboard(driverId, request);
-    }
-
-    @Test
     void getDriver_shouldReturnCurrentDriver() {
+
         DriverResponse expected = new DriverResponse(
                 UUID.randomUUID(),
-                driverId,
+                userId,
                 "Alex",
                 "LICENSE-123",
                 BigDecimal.valueOf(4.8),
                 DriverStatus.AVAILABLE);
 
-        when(driverService.getDriver(driverId)).thenReturn(expected);
+        when(driverService.getDriver(userId))
+                .thenReturn(expected);
 
         ResponseEntity<DriverResponse> response = controller.getDriver();
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(expected, response.getBody());
-        verify(driverService).getDriver(driverId);
+
+        verify(driverService).getDriver(userId);
     }
 
     @Test
-    void updateStatus_shouldDelegateToService() {
-        UpdateDriverStatusRequest request = new UpdateDriverStatusRequest(DriverStatus.AVAILABLE);
+    void updateStatus_shouldUseAuthenticatedUserId() {
 
-        DriverResponse expected = new DriverResponse(
-                UUID.randomUUID(), driverId, "Alex",
-                "LICENSE-123", BigDecimal.valueOf(4.8),
+        UpdateDriverStatusRequest request = new UpdateDriverStatusRequest(
                 DriverStatus.AVAILABLE);
 
-        when(driverService.updateStatus(driverId, request.status()))
-                .thenReturn(expected);
+        DriverResponse expected = new DriverResponse(
+                UUID.randomUUID(),
+                userId,
+                "Alex",
+                "LICENSE-123",
+                BigDecimal.valueOf(4.8),
+                DriverStatus.AVAILABLE);
 
-        ResponseEntity<DriverResponse> response = controller.updateStatus(driverId, request);
+        when(driverService.updateMyStatus(
+                userId,
+                request.status())).thenReturn(expected);
+
+        ResponseEntity<DriverResponse> response = controller.updateStatus(request);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(expected, response.getBody());
-        verify(driverService).updateStatus(driverId, request.status());
+
+        verify(driverService).updateMyStatus(
+                userId,
+                request.status());
     }
 
     @Test
     void updateMyProfile_shouldUseAuthenticatedUserId() {
+
         UpdateDriverRequest request = new UpdateDriverRequest("Alex Updated");
 
         DriverResponse expected = new DriverResponse(
-                UUID.randomUUID(), driverId, "Alex Updated",
-                "LICENSE-123", BigDecimal.valueOf(4.8),
+                UUID.randomUUID(),
+                userId,
+                "Alex Updated",
+                "LICENSE-123",
+                BigDecimal.valueOf(4.8),
                 DriverStatus.AVAILABLE);
 
-        when(driverService.updateMyProfile(driverId, request))
+        when(driverService.updateMyProfile(userId, request))
                 .thenReturn(expected);
 
         ResponseEntity<DriverResponse> response = controller.updateMyProfile(request);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(expected, response.getBody());
-        verify(driverService).updateMyProfile(driverId, request);
+
+        verify(driverService).updateMyProfile(userId, request);
     }
 
     @Test
-    void getVehicle_shouldReturnVehicle() {
+    void getVehicle_shouldUseAuthenticatedUserId() {
+
         VehicleResponse expected = new VehicleResponse(
-                UUID.randomUUID(), driverId, "KA01AB1234",
-                "Toyota", "Etios", "White", VehicleType.SUV);
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "KA01AB1234",
+                "Toyota",
+                "Etios",
+                "White",
+                VehicleType.SUV);
 
-        when(driverService.getVehicle(driverId)).thenReturn(expected);
+        when(driverService.getMyVehicle(userId))
+                .thenReturn(expected);
 
-        ResponseEntity<VehicleResponse> response = controller.getVehicle(driverId);
+        ResponseEntity<VehicleResponse> response = controller.getVehicle();
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(expected, response.getBody());
-        verify(driverService).getVehicle(driverId);
+
+        verify(driverService).getMyVehicle(userId);
     }
 
     @Test
-    void updateVehicle_shouldDelegateToService() {
+    void updateVehicle_shouldUseAuthenticatedUserId() {
+
         UpdateVehicleRequest request = new UpdateVehicleRequest(
-                "KA01AB1234", "Toyota", "Etios", "White",
+                "KA01AB1234",
+                "Toyota",
+                "Etios",
+                "White",
                 VehicleType.SUV);
 
         VehicleResponse expected = new VehicleResponse(
-                UUID.randomUUID(), driverId, "KA01AB1234",
-                "Toyota", "Etios", "White", VehicleType.SUV);
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "KA01AB1234",
+                "Toyota",
+                "Etios",
+                "White",
+                VehicleType.SUV);
 
-        when(driverService.updateVehicle(driverId, request))
+        when(driverService.updateMyVehicle(userId, request))
                 .thenReturn(expected);
 
-        ResponseEntity<VehicleResponse> response = controller.updateVehicle(driverId, request);
+        ResponseEntity<VehicleResponse> response = controller.updateVehicle(request);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(expected, response.getBody());
-        verify(driverService).updateVehicle(driverId, request);
+
+        verify(driverService).updateMyVehicle(userId, request);
     }
 
     @Test
     void acceptTrip_shouldUseAuthenticatedUserId() {
+
         ResponseEntity<Void> response = controller.acceptTrip(tripId);
 
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
-        verify(driverTripService).acceptTrip(driverId, tripId);
+
+        verify(driverTripService).acceptTrip(userId, tripId);
     }
 
     @Test
     void rejectTrip_shouldUseAuthenticatedUserId() {
+
         ResponseEntity<Void> response = controller.rejectTrip(tripId);
 
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
-        verify(driverTripService).rejectTrip(driverId, tripId);
+
+        verify(driverTripService).rejectTrip(userId, tripId);
     }
 
     @Test
     void arriveAtPickup_shouldUseAuthenticatedUserId() {
+
         ResponseEntity<Void> response = controller.arriveAtPickup(tripId);
 
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
-        verify(driverTripService).arriveAtPickup(driverId, tripId);
+
+        verify(driverTripService).arriveAtPickup(userId, tripId);
     }
 
     @Test
     void startTrip_shouldUseAuthenticatedUserId() {
+
         ResponseEntity<Void> response = controller.startTrip(tripId);
 
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
-        verify(driverTripService).startTrip(driverId, tripId);
+
+        verify(driverTripService).startTrip(userId, tripId);
     }
 
     @Test
     void completeTrip_shouldUseAuthenticatedUserId() {
+
         ResponseEntity<Void> response = controller.completeTrip(tripId);
 
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
-        verify(driverTripService).completeTrip(driverId, tripId);
+
+        verify(driverTripService).completeTrip(userId, tripId);
     }
 }

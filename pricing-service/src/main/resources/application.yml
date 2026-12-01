@@ -58,7 +58,7 @@ management:
                 enabled: false
 
 jwt:
-    secret: ${JWT_SECRET:change-this-secret-key-to-a-long-random-value}
+    secret: ${JWT_SECRET}
     expiration-ms: ${JWT_EXPIRATION_MS:900000}
 
 ridex:
