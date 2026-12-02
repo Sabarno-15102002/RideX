@@ -1,0 +1,6 @@
+security:
+  internal-service:
+    token: test-internal-service-token
+
+jwt:
+  secret: pricing-service-test-secret-key-must-be-at-least-32-bytes

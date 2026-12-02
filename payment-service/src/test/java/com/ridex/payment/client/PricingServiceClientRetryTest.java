@@ -39,7 +39,8 @@ class PricingServiceClientRetryTest {
                 LoadBalancerClient loadBalancerClient) {
             return new PricingServiceClient(
                     loadBalancerClient,
-                    RestClient.builder());
+                    RestClient.builder(),
+                    "test-internal-service-token");
         }
     }
 

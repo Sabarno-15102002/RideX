@@ -1,4 +1,3 @@
-
 package com.ridex.pricing.config;
 
 import org.springframework.web.bind.annotation.GetMapping;
@@ -10,6 +9,11 @@ class TestSecurityController {
     @GetMapping("/test/protected")
     String protectedEndpoint() {
         return "authenticated";
+    }
+
+    @GetMapping("/api/v1/pricing/test")
+    String pricingEndpoint() {
+        return "pricing";
     }
 
     @GetMapping("/api/v1/internal/test")

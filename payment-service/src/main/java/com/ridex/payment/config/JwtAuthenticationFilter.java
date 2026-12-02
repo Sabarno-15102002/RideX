@@ -2,6 +2,7 @@ package com.ridex.payment.config;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
@@ -17,6 +18,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import com.ridex.payment.dto.AuthenticatedUser;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jakarta.servlet.FilterChain;
@@ -31,8 +33,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         public JwtAuthenticationFilter(
                         @Value("${jwt.secret}") String secret) {
+
                 this.secretKey = Keys.hmacShaKeyFor(
                                 secret.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        protected boolean shouldNotFilter(HttpServletRequest request) {
+                return request.getRequestURI()
+                                .startsWith("/api/v1/internal/");
         }
 
         @Override
@@ -43,47 +52,55 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
                 String header = request.getHeader("Authorization");
 
-                if (header == null ||
-                                !header.startsWith("Bearer ")) {
-
+                if (header == null || !header.startsWith("Bearer ")) {
                         filterChain.doFilter(request, response);
                         return;
                 }
 
-                String token = header.substring(7);
-
                 try {
+                        String token = header.substring(7);
 
-                        Claims claims = Jwts.parser()
+                        Jws<Claims> parsed = Jwts.parser()
                                         .verifyWith(secretKey)
                                         .build()
-                                        .parseSignedClaims(token)
-                                        .getPayload();
+                                        .parseSignedClaims(token);
+
+                        if (!"HS256".equals(parsed.getHeader().getAlgorithm())) {
+                                throw new IllegalArgumentException(
+                                                "Unsupported JWT algorithm");
+                        }
+
+                        Claims claims = parsed.getPayload();
+
+                        Date expiration = claims.getExpiration();
+
+                        if (expiration == null ||
+                                        !expiration.after(new Date())) {
+                                throw new IllegalArgumentException(
+                                                "JWT expiration is missing or invalid");
+                        }
 
                         UUID userId = UUID.fromString(claims.getSubject());
 
                         String role = claims.get("role", String.class);
 
-                        AuthenticatedUser principal = new AuthenticatedUser(
-                                        userId,
-                                        role);
+                        if (!"RIDER".equals(role)) {
+                                throw new IllegalArgumentException(
+                                                "Role is not permitted for Payment Service");
+                        }
 
-                        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                        AuthenticatedUser principal = new AuthenticatedUser(userId, role);
+
+                        var authentication = new UsernamePasswordAuthenticationToken(
                                         principal,
                                         null,
-                                        List.of(
-                                                        new SimpleGrantedAuthority(
-                                                                        "ROLE_" + role)));
+                                        List.of(new SimpleGrantedAuthority("ROLE_RIDER")));
 
-                        SecurityContextHolder
-                                        .getContext()
+                        SecurityContextHolder.getContext()
                                         .setAuthentication(authentication);
 
-                } catch (Exception ignored) {
-                        /*
-                         * Authentication remains absent.
-                         * Spring Security will reject protected endpoints.
-                         */
+                } catch (Exception ex) {
+                        SecurityContextHolder.clearContext();
                 }
 
                 filterChain.doFilter(request, response);

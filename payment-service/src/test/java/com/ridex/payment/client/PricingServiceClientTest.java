@@ -36,7 +36,8 @@ class PricingServiceClientTest {
 
                 client = new PricingServiceClient(
                                 loadBalancerClient,
-                                builder);
+                                builder,
+                                "test-internal-service-token");
 
                 ServiceInstance instance = new DefaultServiceInstance(
                                 "pricing-service-1",

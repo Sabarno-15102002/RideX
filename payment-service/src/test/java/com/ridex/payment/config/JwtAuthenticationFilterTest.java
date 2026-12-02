@@ -4,6 +4,7 @@ package com.ridex.payment.config;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Date;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -146,12 +147,41 @@ class JwtAuthenticationFilterTest {
                                 SecurityContextHolder.getContext().getAuthentication());
         }
 
-        private String createToken(String subject, String role) {
-                return Jwts.builder()
-                                .subject(subject)
-                                .claim("role", role)
+        @Test
+        void tokenWithoutExpirationShouldRemainUnauthenticated()
+                        throws Exception {
+                String token = Jwts.builder()
+                                .subject(UUID.randomUUID().toString())
+                                .claim("role", "RIDER")
                                 .signWith(Keys.hmacShaKeyFor(
                                                 SECRET.getBytes(StandardCharsets.UTF_8)))
                                 .compact();
+
+                MockHttpServletRequest request = new MockHttpServletRequest();
+                request.addHeader("Authorization", "Bearer " + token);
+
+                filter.doFilter(
+                                request,
+                                new MockHttpServletResponse(),
+                                new MockFilterChain());
+
+                assertNull(
+                                SecurityContextHolder.getContext().getAuthentication());
         }
+
+        private String createToken(String subject, String role) {
+        long now = System.currentTimeMillis();
+
+        return Jwts.builder()
+                .subject(subject)
+                .claim("role", role)
+                .issuedAt(new Date(now))
+                .expiration(new Date(now + 60_000))
+                .signWith(
+                        Keys.hmacShaKeyFor(
+                                SECRET.getBytes(StandardCharsets.UTF_8)),
+                        Jwts.SIG.HS256
+                )
+                .compact();
+}
 }
