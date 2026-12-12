@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.loadbalancer.LoadBalancerClient;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.retry.annotation.Backoff;
+import org.springframework.retry.annotation.Retryable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -41,6 +43,7 @@ public class DriverServiceClient {
                                 .build();
         }
 
+        @Retryable(retryFor = RestClientException.class, maxAttempts = 2, backoff = @Backoff(delay = 100))
         public boolean reserveDriver(UUID driverId, UUID tripId) {
 
                 ServiceInstance instance = loadBalancerClient.choose("driver-service");
@@ -79,7 +82,7 @@ public class DriverServiceClient {
                                         instance.getInstanceId(),
                                         ex.getMessage());
 
-                        return false;
+                        throw ex;
                 }
         }
 }

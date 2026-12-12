@@ -22,7 +22,6 @@ import com.ridex.trip.service.util.TripPaymentQueryService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
-
 @RestController
 @RequestMapping("/api/v1/trips")
 @RequiredArgsConstructor
@@ -34,13 +33,11 @@ public class TripController {
 
     @PostMapping
     public ResponseEntity<TripResponse> createTrip(
-            @Valid @RequestBody CreateTripRequest request
-    ) {
+            @Valid @RequestBody CreateTripRequest request) {
 
         UUID userId = SecurityUtils.getCurrentUserId();
         return ResponseEntity.ok(
-                tripService.createTrip(userId, request)
-        );
+                tripService.createTrip(userId, request));
     }
 
     @GetMapping("/{tripId}/payment")
@@ -50,13 +47,15 @@ public class TripController {
 
         return ResponseEntity.ok(queryService.getPaymentForTrip(
                 tripId,
-                riderIdentityService.getRiderIdByUserId(userId)
-        ));
+                riderIdentityService.getRiderIdByUserId(userId)));
     }
 
     @GetMapping("/status/{tripId}")
-    public ResponseEntity<TripStatusResponse> getTripStatus(@PathVariable UUID tripId){
-        return ResponseEntity.ok(tripService.getTripStatus(tripId));
+    public ResponseEntity<TripStatusResponse> getTripStatus(@PathVariable UUID tripId) {
+        UUID userId = SecurityUtils.getCurrentUserId();
+
+        return ResponseEntity.ok(
+                tripService.getTripStatus(userId, tripId));
     }
 
     @GetMapping("/{tripId}")
@@ -64,5 +63,15 @@ public class TripController {
         UUID userId = SecurityUtils.getCurrentUserId();
         return ResponseEntity.ok(tripService.getTrip(userId, tripId));
     }
-    
+
+    @PostMapping("/{tripId}/cancel")
+    public ResponseEntity<Void> cancelTrip(
+            @PathVariable UUID tripId) {
+
+        UUID userId = SecurityUtils.getCurrentUserId();
+
+        tripService.cancelTrip(userId, tripId);
+
+        return ResponseEntity.noContent().build();
+    }
 }

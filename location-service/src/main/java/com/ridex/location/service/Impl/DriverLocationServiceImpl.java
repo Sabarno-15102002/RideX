@@ -1,10 +1,12 @@
 package com.ridex.location.service.Impl;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResults;
@@ -12,18 +14,20 @@ import org.springframework.data.geo.Metrics;
 import org.springframework.data.geo.Point;
 import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.domain.geo.GeoReference;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
 import com.ridex.location.dto.request.DriverLocationUpdate;
 import com.ridex.location.dto.response.NearbyDriverResponse;
 import com.ridex.location.event.DriverStatusChangedEvent;
+import com.ridex.location.event.TripCancelledEvent;
 import com.ridex.location.event.TripCompletedEvent;
 import com.ridex.location.exception.IllegalOperationException;
 import com.ridex.location.exception.InvalidCredentialsException;
 import com.ridex.location.exception.ResourceNotFoundException;
 import com.ridex.location.service.DriverLocationService;
+import com.ridex.location.websocket.ActiveTripLocationSubscriptionRegistry;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,10 +43,17 @@ public class DriverLocationServiceImpl implements DriverLocationService {
         private static final String DRIVER_LAST_SEEN_KEY = "ridex:drivers:last-seen";
         private static final String USER_TO_DRIVER_KEY = "ridex:drivers:user-to-driver";
         private static final String DRIVER_STATUS_KEY = "ridex:drivers:status";
+        private static final String TRIP_COMPLETED_KEY_PREFIX = "ridex:trips:completed:";
+        private static final String TRIP_COMPLETION_EVENT_KEY_PREFIX = "ridex:processed-events:trip-completed:";
+        private static final Duration TRIP_COMPLETED_TTL = Duration.ofDays(30);
+        private static final Duration PROCESSED_EVENT_TTL = Duration.ofDays(7);
+        private static final String TRIP_CANCELLED_KEY_PREFIX = "ridex:trips:cancelled:";
+        private static final String TRIP_CANCELLATION_EVENT_KEY_PREFIX = "ridex:processed-events:trip-cancelled:";
 
         private final RedisTemplate<String, String> redisTemplate;
-        private final SimpMessagingTemplate messagingTemplate;
+        private final ActiveTripLocationSubscriptionRegistry subscriptionRegistry;
 
+        @CacheEvict(cacheNames = "nearbyDrivers", allEntries = true)
         @Override
         public void updateDriverLocation(UUID userId, double latitude, double longitude) {
 
@@ -85,26 +96,19 @@ public class DriverLocationServiceImpl implements DriverLocationService {
                                 longitude,
                                 result);
 
-                messagingTemplate.convertAndSend(
-                                "/topic/drivers/" + driverId + "/location",
-                                new DriverLocationUpdate(
-                                                driverId,
-                                                latitude,
-                                                longitude,
-                                                Instant.now()));
-                log.info(
-                                "WebSocket message sent: driverId={}, latitude={}, longitude={}",
+                DriverLocationUpdate locationUpdate = new DriverLocationUpdate(
                                 driverId,
                                 latitude,
-                                longitude);
+                                longitude,
+                                Instant.now());
+
+                subscriptionRegistry.publishLocation(
+                                driverId,
+                                locationUpdate);
         }
 
         @Override
-        @Cacheable(
-                cacheNames = "nearbyDrivers",
-                key = "#latitude + ':' + #longitude + ':' + #radiusKm",
-                unless = "#result == null || #result.isEmpty()"
-        )
+        @Cacheable(cacheNames = "nearbyDrivers", key = "#latitude + ':' + #longitude + ':' + #radiusKm", unless = "#result == null || #result.isEmpty()")
         public List<NearbyDriverResponse> findNearbyDrivers(
                         double latitude,
                         double longitude,
@@ -134,12 +138,15 @@ public class DriverLocationServiceImpl implements DriverLocationService {
 
                 return results.getContent()
                                 .stream()
+                                .filter(result -> availableDriverIds.contains(
+                                                result.getContent().getName()))
                                 .map(result -> new NearbyDriverResponse(
                                                 UUID.fromString(result.getContent().getName()),
                                                 result.getDistance().getValue()))
                                 .toList();
         }
 
+        @CacheEvict(cacheNames = "nearbyDrivers", allEntries = true)
         @Override
         public void updateDriverAvailability(DriverStatusChangedEvent event) {
                 Boolean alreadyProcessed = redisTemplate.opsForSet().isMember(PROCESSED_EVENTS_KEY,
@@ -207,14 +214,126 @@ public class DriverLocationServiceImpl implements DriverLocationService {
                 return status.toString();
         }
 
-        @Override 
+        @Override
         public void handleTripCompleted(TripCompletedEvent event) {
 
-                Boolean alreadyProcessed = redisTemplate.opsForSet().isMember(PROCESSED_EVENTS_KEY,
-                                event.eventId().toString());
+                if (event == null
+                                || event.eventId() == null
+                                || event.tripId() == null) {
 
-                if (Boolean.TRUE.equals(alreadyProcessed)) {
-                        // return;
+                        throw new IllegalArgumentException(
+                                        "Trip completion event, eventId and tripId must not be null");
+                }
+
+                String processedEventKey = TRIP_COMPLETION_EVENT_KEY_PREFIX + event.eventId();
+
+                String completedTripKey = TRIP_COMPLETED_KEY_PREFIX + event.tripId();
+
+                ValueOperations<String, String> valueOperations = redisTemplate.opsForValue();
+
+                if ("1".equals(valueOperations.get(processedEventKey))
+                                || "1".equals(valueOperations.get(completedTripKey))) {
+
+                        log.info(
+                                        "Ignoring already processed trip completion: tripId={}, eventId={}",
+                                        event.tripId(),
+                                        event.eventId());
+
+                        return;
+                }
+
+                /*
+                 * Revoke subscriptions before marking the event processed.
+                 *
+                 * If the application crashes before revocation, Kafka redelivery
+                 * can retry the operation.
+                 *
+                 * Repeated revocation is safe because the registry operation
+                 * is idempotent.
+                 */
+                subscriptionRegistry.revokeTrip(
+                                event.tripId(),
+                                "TRIP_COMPLETED");
+
+                valueOperations.set(
+                                completedTripKey,
+                                "1",
+                                TRIP_COMPLETED_TTL);
+
+                valueOperations.set(
+                                processedEventKey,
+                                "1",
+                                PROCESSED_EVENT_TTL);
+
+                log.info(
+                                "Trip completion processed and location access revoked: tripId={}, eventId={}",
+                                event.tripId(),
+                                event.eventId());
+        }
+
+        @Override
+        public void handleTripCancelled(TripCancelledEvent event) {
+
+                if (event == null
+                                || event.eventId() == null
+                                || event.tripId() == null) {
+
+                        throw new IllegalArgumentException(
+                                        "Trip cancellation event, eventId and tripId must not be null");
+                }
+
+                String processedEventKey = TRIP_CANCELLATION_EVENT_KEY_PREFIX + event.eventId();
+
+                String cancelledTripKey = TRIP_CANCELLED_KEY_PREFIX + event.tripId();
+
+                ValueOperations<String, String> valueOperations = redisTemplate.opsForValue();
+
+                Boolean claimed = valueOperations.setIfAbsent(
+                                processedEventKey,
+                                "1",
+                                PROCESSED_EVENT_TTL);
+
+                if (Boolean.FALSE.equals(claimed)) {
+                        log.info(
+                                        "Ignoring duplicate trip cancellation event: eventId={}, tripId={}",
+                                        event.eventId(),
+                                        event.tripId());
+                        return;
+                }
+
+                if (claimed == null) {
+                        throw new IllegalStateException(
+                                        "Could not claim trip cancellation event: " + event.eventId());
+                }
+
+                try {
+
+                        // Stop all future location delivery for this trip.
+                        subscriptionRegistry.revokeTrip(
+                                        event.tripId(),
+                                        "TRIP_CANCELLED");
+
+                        // Record the cancelled trip for additional access checks.
+                        valueOperations.set(
+                                        cancelledTripKey,
+                                        "1",
+                                        TRIP_COMPLETED_TTL);
+
+                        log.info(
+                                        "Trip cancellation processed and location access revoked: tripId={}, eventId={}",
+                                        event.tripId(),
+                                        event.eventId());
+
+                } catch (RuntimeException exception) {
+
+                        // Allow Kafka redelivery if processing fails.
+                        try {
+                                redisTemplate.delete(processedEventKey);
+                        } catch (RuntimeException cleanupException) {
+                                exception.addSuppressed(cleanupException);
+                        }
+
+                        throw exception;
                 }
         }
 }

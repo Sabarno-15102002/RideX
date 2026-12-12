@@ -14,55 +14,73 @@ import jakarta.servlet.http.HttpServletRequest;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    @ExceptionHandler(EventSerializationException.class)
-    public ResponseEntity<ErrorResponse> handleEventSerializationException(
-            EventSerializationException ex,
-            HttpServletRequest request) {
-        ErrorResponse response = new ErrorResponse(
-                Instant.now(),
-                HttpStatus.INTERNAL_SERVER_ERROR.value(),
-                "EVENT_SERIALIZATION_ERROR",
-                ex.getMessage(),
-                request.getRequestURI(),
-                request.getHeader("X-Correlation-Id"));
-        return ResponseEntity
-                .status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(response);
-    }
+        @ExceptionHandler(EventSerializationException.class)
+        public ResponseEntity<ErrorResponse> handleEventSerializationException(
+                        EventSerializationException ex,
+                        HttpServletRequest request) {
+                ErrorResponse response = new ErrorResponse(
+                                Instant.now(),
+                                HttpStatus.INTERNAL_SERVER_ERROR.value(),
+                                "EVENT_SERIALIZATION_ERROR",
+                                ex.getMessage(),
+                                request.getRequestURI(),
+                                request.getHeader("X-Correlation-Id"));
+                return ResponseEntity
+                                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                                .body(response);
+        }
 
-    @ExceptionHandler(InvalidCredentialsException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidCredentials(
-            InvalidCredentialsException ex,
-            HttpServletRequest request) {
+        @ExceptionHandler(InvalidCredentialsException.class)
+        public ResponseEntity<ErrorResponse> handleInvalidCredentials(
+                        InvalidCredentialsException ex,
+                        HttpServletRequest request) {
 
-        ErrorResponse response = new ErrorResponse(
-                Instant.now(),
-                401,
-                "INVALID_CREDENTIALS",
-                ex.getMessage(),
-                request.getRequestURI(),
-                request.getHeader("X-Correlation-Id"));
+                ErrorResponse response = new ErrorResponse(
+                                Instant.now(),
+                                401,
+                                "INVALID_CREDENTIALS",
+                                ex.getMessage(),
+                                request.getRequestURI(),
+                                request.getHeader("X-Correlation-Id"));
 
-        return ResponseEntity
-                .status(HttpStatus.UNAUTHORIZED)
-                .body(response);
-    }
+                return ResponseEntity
+                                .status(HttpStatus.UNAUTHORIZED)
+                                .body(response);
+        }
 
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<ErrorResponse> handleGenericException(
-            Exception ex,
-            HttpServletRequest request) {
+        @ExceptionHandler(MatchingUnavailableException.class)
+        public ResponseEntity<ErrorResponse> handleMatchingUnavailable(
+                        MatchingUnavailableException ex,
+                        HttpServletRequest request) {
 
-        ErrorResponse errorResponse = new ErrorResponse(
-                Instant.now(),
-                HttpStatus.INTERNAL_SERVER_ERROR.value(),
-                "INTERNAL_SERVER_ERROR",
-                ex.getMessage(),
-                request.getRequestURI(),
-                request.getHeader("X-Correlation-Id"));
+                ErrorResponse response = new ErrorResponse(
+                                Instant.now(),
+                                HttpStatus.NOT_FOUND.value(),
+                                "MATCHING_UNAVAILABLE",
+                                ex.getMessage(),
+                                request.getRequestURI(),
+                                request.getHeader("X-Correlation-Id"));
 
-        return ResponseEntity
-                .status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(errorResponse);
-    }
+                return ResponseEntity
+                                .status(HttpStatus.NOT_FOUND)
+                                .body(response);
+        }
+
+        @ExceptionHandler(Exception.class)
+        public ResponseEntity<ErrorResponse> handleGenericException(
+                        Exception ex,
+                        HttpServletRequest request) {
+
+                ErrorResponse errorResponse = new ErrorResponse(
+                                Instant.now(),
+                                HttpStatus.INTERNAL_SERVER_ERROR.value(),
+                                "INTERNAL_SERVER_ERROR",
+                                ex.getMessage(),
+                                request.getRequestURI(),
+                                request.getHeader("X-Correlation-Id"));
+
+                return ResponseEntity
+                                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                                .body(errorResponse);
+        }
 }

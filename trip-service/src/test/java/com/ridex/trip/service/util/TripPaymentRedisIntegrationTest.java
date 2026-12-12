@@ -16,7 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
@@ -152,7 +152,16 @@ class TripPaymentRedisIntegrationTest {
 
         @Test
         void getPaymentForTrip_shouldReturnCachedResponseOnCacheHit() {
+                assertTrue(
+                                AopUtils.isAopProxy(paymentQueryService),
+                                "Payment query service must be proxied for caching");
+
                 var first = paymentQueryService.getPaymentForTrip(tripId, riderId);
+
+                assertNotNull(
+                                cacheManager.getCache("tripPayment").get(cacheKey()),
+                                "First query should populate Redis cache");
+
                 var second = paymentQueryService.getPaymentForTrip(tripId, riderId);
 
                 assertEquals(first, second);
@@ -206,6 +215,10 @@ class TripPaymentRedisIntegrationTest {
 
                 assertEquals(PaymentStatus.SUCCESS, cached.status());
 
+                assertNotNull(
+                                cacheManager.getCache("tripPayment").get(tripId + ":" + riderId),
+                                "Precondition failed: payment must be cached before creation");
+
                 Instant createdAt = Instant.now();
 
                 TripPayment newPayment = new TripPayment(
@@ -219,6 +232,10 @@ class TripPaymentRedisIntegrationTest {
 
                 when(repository.findById(tripId)).thenReturn(Optional.of(newPayment));
 
+                assertTrue(
+                                AopUtils.isAopProxy(paymentQueryService),
+                                "Payment query service must be proxied for caching");
+
                 paymentQueryService.createPaymentForTrip(
                                 new PaymentCreatedEvent(
                                                 UUID.randomUUID(),
@@ -228,6 +245,10 @@ class TripPaymentRedisIntegrationTest {
                                                 newPayment.getAmount(),
                                                 newPayment.getCurrency(),
                                                 createdAt));
+
+                assertNull(
+                                cacheManager.getCache("tripPayment").get(tripId + ":" + riderId),
+                                "Creating a payment should evict the existing cached payment");
 
                 var refreshed = paymentQueryService.getPaymentForTrip(
                                 tripId, riderId);
@@ -255,6 +276,10 @@ class TripPaymentRedisIntegrationTest {
 
                 paymentQueryService.getPaymentForTrip(tripId, riderId);
 
+                assertNotNull(
+                                cacheManager.getCache("tripPayment").get(cacheKey()),
+                                "Precondition failed: payment must be cached before eviction");
+
                 Instant paidAt = Instant.now();
 
                 paymentProjection.project(
@@ -266,6 +291,14 @@ class TripPaymentRedisIntegrationTest {
                                                 new BigDecimal("250.00"),
                                                 "INR",
                                                 paidAt));
+
+                assertTrue(
+                                AopUtils.isAopProxy(paymentProjection),
+                                "Payment projection must be proxied for cache eviction");
+
+                assertNull(
+                                cacheManager.getCache("tripPayment").get(cacheKey()),
+                                "Payment projection should evict the cached payment");
 
                 var refreshed = paymentQueryService.getPaymentForTrip(
                                 tripId, riderId);
@@ -293,6 +326,10 @@ class TripPaymentRedisIntegrationTest {
 
                 paymentQueryService.getPaymentForTrip(tripId, riderId);
 
+                assertNotNull(
+                                cacheManager.getCache("tripPayment").get(cacheKey()),
+                                "Precondition failed: payment must be cached before eviction");
+
                 Instant failedAt = Instant.now();
 
                 paymentProjection.project(
@@ -304,6 +341,14 @@ class TripPaymentRedisIntegrationTest {
                                                 new BigDecimal("250.00"),
                                                 "INR",
                                                 failedAt));
+
+                assertTrue(
+                                AopUtils.isAopProxy(paymentProjection),
+                                "Payment projection must be proxied for cache eviction");
+
+                assertNull(
+                                cacheManager.getCache("tripPayment").get(cacheKey()),
+                                "Payment projection should evict the cached payment");
 
                 var refreshed = paymentQueryService.getPaymentForTrip(
                                 tripId, riderId);
@@ -330,6 +375,10 @@ class TripPaymentRedisIntegrationTest {
 
                 paymentQueryService.getPaymentForTrip(tripId, riderId);
 
+                assertNotNull(
+                                cacheManager.getCache("tripPayment").get(cacheKey()),
+                                "Precondition failed: payment must be cached before eviction");
+
                 Instant refundedAt = Instant.now();
 
                 paymentProjection.project(
@@ -342,6 +391,14 @@ class TripPaymentRedisIntegrationTest {
                                                 "INR",
                                                 refundedAt));
 
+                assertTrue(
+                                AopUtils.isAopProxy(paymentProjection),
+                                "Payment projection must be proxied for cache eviction");
+
+                assertNull(
+                                cacheManager.getCache("tripPayment").get(cacheKey()),
+                                "Payment projection should evict the cached payment");
+
                 var refreshed = paymentQueryService.getPaymentForTrip(
                                 tripId, riderId);
 
@@ -349,5 +406,9 @@ class TripPaymentRedisIntegrationTest {
                 assertEquals(refundedAt, refreshed.refundedAt());
 
                 verify(repository, times(3)).findById(tripId);
+        }
+
+        private String cacheKey() {
+                return tripId + ":" + riderId;
         }
 }

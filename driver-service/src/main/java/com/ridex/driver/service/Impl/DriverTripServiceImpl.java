@@ -9,10 +9,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.ridex.driver.entity.Driver;
 import com.ridex.driver.entity.DriverReservation;
-import com.ridex.driver.entity.ProcessedEvent;
 import com.ridex.driver.event.DriverArrivedEvent;
 import com.ridex.driver.event.DriverTripCompletedEvent;
 import com.ridex.driver.event.DriverTripStartedEvent;
+import com.ridex.driver.event.TripCancelledEvent;
 import com.ridex.driver.event.TripCompletedEvent;
 import com.ridex.driver.exception.ResourceNotFoundException;
 import com.ridex.driver.exception.TripStateException;
@@ -167,32 +167,50 @@ public class DriverTripServiceImpl implements DriverTripService {
                 outboxEventService.saveDriverTripCompletedEvent(event);
         }
 
-        @Override 
+        @Override
         @Transactional
         public void handleTripCompleted(TripCompletedEvent event) {
 
-                if (processedEventRepository.existsById(event.eventId())) {
+                if (event == null || event.eventId() == null) {
+                        throw new IllegalArgumentException(
+                                        "Trip completion event and eventId are required");
+                }
+
+                if (processedEventRepository.claimEvent(event.eventId()) == 0) {
                         return;
                 }
 
                 Driver driver = driverRepository.findById(event.driverId())
                                 .orElseThrow(() -> new ResourceNotFoundException(
-                                                "Driver not found"));
+                                                "Driver not found: " + event.driverId()));
 
                 if (driver.getStatus() != DriverStatus.ON_TRIP) {
                         return;
                 }
 
-                driver.setStatus(DriverStatus.AVAILABLE);
-                driver.setUpdatedAt(Instant.now());
+                driverService.updateStatus(
+                                driver.getId(),
+                                DriverStatus.AVAILABLE);
+        }
 
-                driverRepository.save(driver);
+        @Override
+        @Transactional
+        public void handleTripCancelled(TripCancelledEvent event) {
 
-                processedEventRepository.save(
-                                new ProcessedEvent(
-                                                event.eventId(),
-                                                Instant.now()));
+                if (event == null || event.eventId() == null || event.tripId() == null) {
+                        throw new IllegalArgumentException(
+                                        "Trip cancellation event, eventId and tripId are required");
+                }
 
-                driverService.updateStatus(driver.getId(), DriverStatus.AVAILABLE);
+                // Atomic idempotency claim.
+                if (processedEventRepository.claimEvent(event.eventId()) == 0) {
+                        return;
+                }
+
+                if (event.driverId() != null) {
+                        reservationService.releaseReservationForTripCancellation(
+                                        event.driverId(),
+                                        event.tripId());
+                }
         }
 }

@@ -34,10 +34,7 @@ public class SecurityConfig {
                                                 SessionCreationPolicy.STATELESS))
 
                                 .authorizeHttpRequests(auth -> auth
-                                                .requestMatchers(
-                                                                "/actuator/**",
-                                                                "/ws/*")
-                                                .permitAll()
+                                                .requestMatchers("/ws/location").permitAll()
 
                                                 .requestMatchers("/actuator/**")
                                                 .hasRole("ADMIN")

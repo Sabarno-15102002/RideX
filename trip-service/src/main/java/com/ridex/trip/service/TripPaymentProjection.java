@@ -67,7 +67,7 @@ public class TripPaymentProjection {
                 tripPaymentRepository.save(payment);
         }
 
-        @CacheEvict(cacheNames = "tripPayment", key = "#p0.tripId() + ':' + #p0.riderId()")
+        @CacheEvict(cacheNames = "tripPayment", key = "#event.tripId() + ':' + #event.riderId()")
         @Transactional
         public void project(PaymentRefundedEvent event) {
                 TripPayment payment = tripPaymentRepository.findById(event.tripId())

@@ -105,7 +105,7 @@ public class DriverServiceImpl implements DriverService {
                                 requested == DriverStatus.OFFLINE;
 
                         case ON_TRIP ->
-                                false;
+                                requested == DriverStatus.AVAILABLE;
                 };
         }
 

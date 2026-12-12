@@ -337,6 +337,25 @@ class DriverServiceImplTest {
                                                                 null, null, null, null, null)));
         }
 
+        @Test
+        void updateStatus_shouldChangeOnTripToAvailable() {
+
+                driver.setStatus(DriverStatus.ON_TRIP);
+
+                when(driverRepository.findById(driverId))
+                                .thenReturn(Optional.of(driver));
+
+                var response = driverService.updateStatus(
+                                driverId,
+                                DriverStatus.AVAILABLE);
+
+                assertEquals(DriverStatus.AVAILABLE, response.status());
+
+                verify(outboxEventService)
+                                .saveDriverStatusChangedEvent(
+                                                any(DriverStatusChangedEvent.class));
+        }
+
         private Vehicle createVehicle() {
                 return Vehicle.builder()
                                 .id(UUID.randomUUID())

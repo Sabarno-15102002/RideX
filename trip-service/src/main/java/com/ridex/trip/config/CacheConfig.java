@@ -18,6 +18,9 @@ import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.data.redis.serializer.RedisSerializer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+
 @Configuration
 @EnableCaching
 public class CacheConfig implements CachingConfigurer {
@@ -31,6 +34,13 @@ public class CacheConfig implements CachingConfigurer {
         @Bean
         public RedisCacheManager cacheManager(RedisConnectionFactory connectionFactory) {
 
+                GenericJackson2JsonRedisSerializer valueSerializer = new GenericJackson2JsonRedisSerializer()
+                                .configure(objectMapper -> {
+                                        objectMapper.registerModule(new JavaTimeModule());
+                                        objectMapper.disable(
+                                                        SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+                                });
+
                 RedisCacheConfiguration defaultCacheConfig = RedisCacheConfiguration.defaultCacheConfig()
                                 .entryTtl(Duration.ofMinutes(10))
                                 .disableCachingNullValues()
@@ -40,7 +50,7 @@ public class CacheConfig implements CachingConfigurer {
                                                                 .fromSerializer(new StringRedisSerializer()))
                                 .serializeValuesWith(
                                                 RedisSerializationContext.SerializationPair
-                                                                .fromSerializer(new GenericJackson2JsonRedisSerializer()));
+                                                                .fromSerializer(valueSerializer));
 
                 Map<String, RedisCacheConfiguration> cacheConfigurations = Map.of(
                                 "tripPayment",
@@ -48,9 +58,9 @@ public class CacheConfig implements CachingConfigurer {
 
                                 "riderIdentity",
                                 defaultCacheConfig.entryTtl(Duration.ofMinutes(20))
-                                .serializeValuesWith(
-                                RedisSerializationContext.SerializationPair
-                                        .fromSerializer(UUID_REDIS_SERIALIZER)),
+                                                .serializeValuesWith(
+                                                                RedisSerializationContext.SerializationPair
+                                                                                .fromSerializer(UUID_REDIS_SERIALIZER)),
 
                                 "tripStatus",
                                 defaultCacheConfig.entryTtl(Duration.ofSeconds(30)),

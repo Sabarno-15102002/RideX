@@ -4,9 +4,9 @@ import com.ridex.matching.client.DriverServiceClient;
 import com.ridex.matching.client.LocationServiceClient;
 import com.ridex.matching.config.MatchingMetrics;
 import com.ridex.matching.dto.response.NearbyDriverResponse;
-import com.ridex.matching.entity.ProcessedEvent;
 import com.ridex.matching.event.DriverMatchRequestedEvent;
 import com.ridex.matching.event.TripRequestedEvent;
+import com.ridex.matching.exception.MatchingUnavailableException;
 import com.ridex.matching.repository.ProcessedEventRepository;
 import com.ridex.matching.service.util.OutboxEventService;
 
@@ -71,21 +71,8 @@ class MatchingServiceImplTest {
                                 12.9352,
                                 77.6245,
                                 Instant.now());
-        }
 
-        @Test
-        void matchTrip_shouldReturnWhenNoNearbyDriversFound() {
-                when(locationServiceClient.findNearbyDrivers(
-                                12.9716, 77.5946, 5.0)).thenReturn(List.of());
-
-                matchingService.matchTrip(tripEvent);
-
-                verify(locationServiceClient).findNearbyDrivers(
-                                12.9716, 77.5946, 5.0);
-                verifyNoInteractions(driverServiceClient);
-                verifyNoInteractions(outboxEventService);
-                verifyNoInteractions(matchingMetrics);
-                verifyNoInteractions(processedEventRepository);
+                lenient().when(processedEventRepository.claimEvent(any(UUID.class))).thenReturn(1);
         }
 
         @Test
@@ -100,7 +87,7 @@ class MatchingServiceImplTest {
 
                 matchingService.matchTrip(tripEvent);
 
-                verify(processedEventRepository).save(any(ProcessedEvent.class));
+                verify(processedEventRepository).claimEvent(eventId);
                 verify(driverServiceClient).reserveDriver(driverId, tripId);
 
                 ArgumentCaptor<DriverMatchRequestedEvent> eventCaptor = ArgumentCaptor
@@ -175,7 +162,9 @@ class MatchingServiceImplTest {
                 when(driverServiceClient.reserveDriver(any(UUID.class), eq(tripId)))
                                 .thenReturn(false);
 
-                matchingService.matchTrip(tripEvent);
+                assertThrows(
+                                MatchingUnavailableException.class,
+                                () -> matchingService.matchTrip(tripEvent));
 
                 verify(driverServiceClient, times(2))
                                 .reserveDriver(any(UUID.class), eq(tripId));
@@ -206,7 +195,7 @@ class MatchingServiceImplTest {
                                 driverServiceClient);
 
                 inOrder.verify(processedEventRepository)
-                                .save(any(ProcessedEvent.class));
+                                .claimEvent(eventId);
 
                 inOrder.verify(driverServiceClient)
                                 .reserveDriver(driverId, tripId);
@@ -223,8 +212,82 @@ class MatchingServiceImplTest {
                                 () -> matchingService.matchTrip(tripEvent));
 
                 verifyNoInteractions(driverServiceClient);
-                verifyNoInteractions(processedEventRepository);
+                verify(processedEventRepository).claimEvent(tripEvent.eventId());
                 verifyNoInteractions(outboxEventService);
                 verifyNoInteractions(matchingMetrics);
+        }
+
+        @Test
+        void matchTrip_shouldThrowWhenNoNearbyDriversFound() {
+
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
+
+                when(locationServiceClient.findNearbyDrivers(
+                                12.9716, 77.5946, 5.0))
+                                .thenReturn(List.of());
+
+                assertThrows(
+                                MatchingUnavailableException.class,
+                                () -> matchingService.matchTrip(tripEvent));
+
+                verify(processedEventRepository).claimEvent(eventId);
+                verify(locationServiceClient).findNearbyDrivers(
+                                12.9716, 77.5946, 5.0);
+
+                verifyNoInteractions(driverServiceClient);
+                verifyNoInteractions(outboxEventService);
+        }
+
+        @Test
+        void matchTrip_shouldThrowWhenAllDriverReservationsFail() {
+
+                UUID secondDriverId = UUID.randomUUID();
+
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
+
+                NearbyDriverResponse first = new NearbyDriverResponse(driverId, 1.0);
+
+                NearbyDriverResponse second = new NearbyDriverResponse(secondDriverId, 2.0);
+
+                when(locationServiceClient.findNearbyDrivers(
+                                anyDouble(), anyDouble(), anyDouble()))
+                                .thenReturn(List.of(first, second));
+
+                when(driverServiceClient.reserveDriver(any(UUID.class), eq(tripId)))
+                                .thenReturn(false);
+
+                assertThrows(
+                                MatchingUnavailableException.class,
+                                () -> matchingService.matchTrip(tripEvent));
+
+                verify(driverServiceClient, times(2))
+                                .reserveDriver(any(UUID.class), eq(tripId));
+
+                verify(outboxEventService, never())
+                                .saveDriverMatchRequestedEvent(any());
+
+                verify(matchingMetrics, times(2))
+                                .recordMatchingFailure();
+
+                verify(matchingMetrics, never())
+                                .recordMatchingAttempt();
+        }
+
+        @Test
+        void matchTrip_shouldIgnoreDuplicateEvent() {
+
+                when(processedEventRepository.claimEvent(any(UUID.class)))
+                                .thenReturn(0);
+
+                matchingService.matchTrip(tripEvent);
+
+                verify(processedEventRepository)
+                                .claimEvent(tripEvent.eventId());
+
+                verifyNoInteractions(locationServiceClient);
+                verifyNoInteractions(driverServiceClient);
+                verifyNoInteractions(outboxEventService);
         }
 }

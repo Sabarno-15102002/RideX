@@ -88,6 +88,36 @@ class GlobalExceptionHandlerTest {
         }
 
         @Test
+        void shouldHandleMatchingUnavailableException() {
+                MatchingUnavailableException exception = new MatchingUnavailableException(
+                                "No nearby drivers available for trip");
+
+                ResponseEntity<ErrorResponse> response = exceptionHandler.handleMatchingUnavailable(
+                                exception,
+                                request);
+
+                assertEquals(
+                                HttpStatus.NOT_FOUND,
+                                response.getStatusCode());
+
+                assertNotNull(response.getBody());
+                assertEquals(404, response.getBody().status());
+                assertEquals(
+                                "MATCHING_UNAVAILABLE",
+                                response.getBody().code());
+                assertEquals(
+                                "No nearby drivers available for trip",
+                                response.getBody().message());
+                assertEquals(
+                                "/api/v1/matching",
+                                response.getBody().path());
+                assertEquals(
+                                "correlation-123",
+                                response.getBody().correlationId());
+                assertNotNull(response.getBody().timestamp());
+        }
+
+        @Test
         void shouldHandleGenericException() {
                 Exception exception = new RuntimeException("Unexpected error");
 

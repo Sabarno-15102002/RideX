@@ -1,5 +1,6 @@
 package com.ridex.trip.config;
 
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -59,26 +60,37 @@ class RedisCacheIntegrationTest {
         }
 
         @Bean
-        CacheProbeService cacheProbeService() {
+        CacheProbe cacheProbeService() {
             return new CacheProbeService();
         }
     }
 
-    static class CacheProbeService {
+    public interface CacheProbe {
+        String getTripStatus(String tripId);
+
+        int getInvocationCount();
+
+        void reset();
+    }
+
+    public static class CacheProbeService implements CacheProbe {
 
         private final AtomicInteger invocationCount = new AtomicInteger();
 
+        @Override
         @Cacheable(cacheNames = "tripStatus", key = "#p0")
         public String getTripStatus(String tripId) {
             invocationCount.incrementAndGet();
             return "DRIVER_ASSIGNED";
         }
 
-        int getInvocationCount() {
+        @Override
+        public int getInvocationCount() {
             return invocationCount.get();
         }
 
-        void reset() {
+        @Override
+        public void reset() {
             invocationCount.set(0);
         }
     }
@@ -87,7 +99,7 @@ class RedisCacheIntegrationTest {
     private CacheManager cacheManager;
 
     @Autowired
-    private CacheProbeService cacheProbeService;
+    private CacheProbe cacheProbeService;
 
     @Autowired
     private RedisConnectionFactory redisConnectionFactory;
@@ -155,21 +167,28 @@ class RedisCacheIntegrationTest {
 
     @Test
     void cacheEviction_shouldRemoveCachedEntry() {
-        String tripId = "trip-600";
+        String tripId = UUID.randomUUID().toString();
 
-        // First call: cache miss.
         String first = cacheProbeService.getTripStatus(tripId);
 
         assertEquals("DRIVER_ASSIGNED", first);
         assertEquals(1, cacheProbeService.getInvocationCount());
 
-        // Evict the entry.
         Cache cache = cacheManager.getCache("tripStatus");
         assertNotNull(cache);
 
-        cache.evict(tripId);
+        assertNotNull(
+                cache.get(tripId),
+                "Cache entry must exist before eviction");
 
-        // Second call: should be another cache miss.
+        assertTrue(
+                cache.evictIfPresent(tripId),
+                "Cache entry should be immediately evicted");
+
+        assertNull(
+                cache.get(tripId),
+                "Cache entry should no longer exist");
+
         String second = cacheProbeService.getTripStatus(tripId);
 
         assertEquals("DRIVER_ASSIGNED", second);

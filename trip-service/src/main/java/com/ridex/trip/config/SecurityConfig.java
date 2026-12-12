@@ -1,5 +1,6 @@
 package com.ridex.trip.config;
 
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -20,6 +21,8 @@ public class SecurityConfig {
 
         private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
+        private final InternalServiceAuthenticationFilter internalServiceAuthenticationFilter;
+
         @Bean
         public SecurityFilterChain securityFilterChain(
                         HttpSecurity http) throws Exception {
@@ -34,12 +37,19 @@ public class SecurityConfig {
                                                 .requestMatchers(
                                                                 "/actuator/**")
                                                 .permitAll()
+
+                                                .requestMatchers("/api/v1/internal/**")
+                                                .hasRole("INTERNAL_SERVICE")
+
                                                 .anyRequest()
                                                 .authenticated())
 
                                 .addFilterBefore(
                                                 jwtAuthenticationFilter,
                                                 UsernamePasswordAuthenticationFilter.class)
+                                .addFilterBefore(
+                                                internalServiceAuthenticationFilter,
+                                                JwtAuthenticationFilter.class)
 
                                 .build();
         }
@@ -47,5 +57,27 @@ public class SecurityConfig {
         @Bean
         public ObjectMapper objectMapper() {
                 return new ObjectMapper().registerModule(new JavaTimeModule());
+        }
+
+        @Bean
+        public FilterRegistrationBean<JwtAuthenticationFilter> jwtFilterRegistration(JwtAuthenticationFilter filter) {
+
+                FilterRegistrationBean<JwtAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
+
+                registration.setEnabled(false);
+
+                return registration;
+        }
+
+        @Bean
+        public FilterRegistrationBean<InternalServiceAuthenticationFilter> internalFilterRegistration(
+                        InternalServiceAuthenticationFilter filter) {
+
+                FilterRegistrationBean<InternalServiceAuthenticationFilter> registration = new FilterRegistrationBean<>(
+                                filter);
+
+                registration.setEnabled(false);
+
+                return registration;
         }
 }

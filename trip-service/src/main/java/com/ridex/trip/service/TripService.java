@@ -31,8 +31,10 @@ public interface TripService {
 
     void handleDriverTripCompleted(DriverTripCompletedEvent event);
 
-    TripStatusResponse getTripStatus(UUID tripId);
+    TripStatusResponse getTripStatus(UUID userId, UUID tripId);
 
     TripResponse getTrip(UUID userId, UUID tripId);
+
+    void cancelTrip(UUID userId, UUID tripId);
 
 }

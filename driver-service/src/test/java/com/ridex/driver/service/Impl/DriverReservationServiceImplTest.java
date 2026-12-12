@@ -18,6 +18,7 @@ import com.ridex.driver.event.DriverRideRejectedEvent;
 import com.ridex.driver.exception.ResourceNotFoundException;
 import com.ridex.driver.repository.DriverRepository;
 import com.ridex.driver.repository.DriverReservationRepository;
+import com.ridex.driver.service.DriverService;
 import com.ridex.driver.service.utilities.OutboxEventService;
 import com.ridex.driver.utilities.DriverStatus;
 import com.ridex.driver.utilities.ReservationStatus;
@@ -44,6 +45,9 @@ class DriverReservationServiceImplTest {
 
         @InjectMocks
         private DriverReservationServiceImpl reservationService;
+
+        @Mock
+        private DriverService driverService;
 
         private UUID driverId;
         private UUID otherDriverId;
@@ -485,8 +489,10 @@ class DriverReservationServiceImplTest {
         // --------------------------------------------------
 
         @Test
-        void findDriverReservation_shouldReturnReservation() {
-                when(reservationRepository.findByTripId(tripId))
+        void findDriverReservation_shouldReturnLatestReservation() {
+
+                when(reservationRepository
+                                .findFirstByTripIdOrderByCreatedAtDescIdDesc(tripId))
                                 .thenReturn(Optional.of(reservation));
 
                 DriverReservation result = reservationService.findDriverReservation(tripId);
@@ -496,12 +502,141 @@ class DriverReservationServiceImplTest {
 
         @Test
         void findDriverReservation_shouldThrowWhenReservationDoesNotExist() {
-                when(reservationRepository.findByTripId(tripId))
+
+                when(reservationRepository
+                                .findFirstByTripIdOrderByCreatedAtDescIdDesc(tripId))
                                 .thenReturn(Optional.empty());
 
                 assertThrows(
                                 ResourceNotFoundException.class,
                                 () -> reservationService.findDriverReservation(tripId));
+        }
+
+        @Test
+        void releaseReservationForCancellation_releasesActiveReservation() {
+
+                when(reservationRepository.findByTripIdAndStatusesForUpdate(
+                                eq(tripId), anyCollection()))
+                                .thenReturn(List.of(reservation));
+
+                reservationService.releaseReservationForTripCancellation(
+                                driverId, tripId);
+
+                assertEquals(ReservationStatus.RELEASED, reservation.getStatus());
+
+                verify(reservationRepository).save(reservation);
+                verifyNoInteractions(driverService);
+        }
+
+        @Test
+        void releaseReservationForCancellation_releasesAcceptedReservation() {
+
+                reservation.setStatus(ReservationStatus.ACCEPTED);
+                driver.setStatus(DriverStatus.ON_TRIP);
+
+                when(reservationRepository.findByTripIdAndStatusesForUpdate(
+                                eq(tripId), anyCollection()))
+                                .thenReturn(List.of(reservation));
+
+                when(driverRepository.findById(driverId))
+                                .thenReturn(Optional.of(driver));
+
+                when(reservationRepository.existsByDriverIdAndStatus(
+                                driverId, ReservationStatus.ACCEPTED))
+                                .thenReturn(false);
+
+                reservationService.releaseReservationForTripCancellation(
+                                driverId, tripId);
+
+                assertEquals(ReservationStatus.RELEASED, reservation.getStatus());
+
+                verify(reservationRepository).save(reservation);
+
+                verify(driverService).updateStatus(
+                                driverId, DriverStatus.AVAILABLE);
+        }
+
+        @Test
+        void releaseReservationForCancellation_doesNotChangeAlreadyAvailableDriver() {
+
+                reservation.setStatus(ReservationStatus.ACCEPTED);
+                driver.setStatus(DriverStatus.AVAILABLE);
+
+                when(reservationRepository.findByTripIdAndStatusesForUpdate(
+                                eq(tripId), anyCollection()))
+                                .thenReturn(List.of(reservation));
+
+                when(driverRepository.findById(driverId))
+                                .thenReturn(Optional.of(driver));
+
+                reservationService.releaseReservationForTripCancellation(
+                                driverId, tripId);
+
+                assertEquals(ReservationStatus.RELEASED, reservation.getStatus());
+
+                verify(reservationRepository).save(reservation);
+
+                verify(driverRepository).findById(driverId);
+
+                verify(driverService, never()).updateStatus(any(), any());
+        }
+
+        @Test
+        void releaseReservationForCancellation_rejectsDifferentDriver() {
+
+                reservation.setDriverId(otherDriverId);
+
+                when(reservationRepository.findByTripIdAndStatusesForUpdate(
+                                eq(tripId), anyCollection()))
+                                .thenReturn(List.of(reservation));
+
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> reservationService.releaseReservationForTripCancellation(
+                                                driverId, tripId));
+
+                verify(reservationRepository, never()).save(any());
+                verifyNoInteractions(driverService);
+        }
+
+        @Test
+        void releaseReservationForCancellation_doesNothingWhenNoActiveReservationExists() {
+
+                when(reservationRepository.findByTripIdAndStatusesForUpdate(
+                                eq(tripId), anyCollection()))
+                                .thenReturn(List.of());
+
+                assertDoesNotThrow(
+                                () -> reservationService.releaseReservationForTripCancellation(
+                                                driverId, tripId));
+
+                verify(reservationRepository, never()).save(any());
+                verifyNoInteractions(driverService);
+        }
+
+        @Test
+        void releaseReservationForCancellation_keepsDriverOnTripWhenAnotherAcceptedReservationExists() {
+
+                reservation.setStatus(ReservationStatus.ACCEPTED);
+                driver.setStatus(DriverStatus.ON_TRIP);
+
+                when(reservationRepository.findByTripIdAndStatusesForUpdate(
+                                eq(tripId), anyCollection()))
+                                .thenReturn(List.of(reservation));
+
+                when(driverRepository.findById(driverId))
+                                .thenReturn(Optional.of(driver));
+
+                when(reservationRepository.existsByDriverIdAndStatus(
+                                driverId, ReservationStatus.ACCEPTED))
+                                .thenReturn(true);
+
+                reservationService.releaseReservationForTripCancellation(
+                                driverId, tripId);
+
+                assertEquals(ReservationStatus.RELEASED, reservation.getStatus());
+
+                verify(driverService, never()).updateStatus(any(), any());
         }
 
         private DriverReservation createReservation(

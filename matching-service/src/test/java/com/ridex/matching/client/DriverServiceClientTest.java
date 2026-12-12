@@ -165,24 +165,25 @@ class DriverServiceClientTest {
         }
 
         @Test
-        void reserveDriver_shouldReturnFalseWhenHttpRequestFails()
+        void reserveDriver_shouldThrowWhenDriverServiceReturnsServerError()
                         throws IOException {
 
                 server.removeContext("/");
 
                 server.createContext("/", exchange -> {
+
                         byte[] response = "Internal Server Error"
                                         .getBytes(StandardCharsets.UTF_8);
 
                         exchange.sendResponseHeaders(500, response.length);
+
                         exchange.getResponseBody().write(response);
                         exchange.close();
                 });
 
-                boolean result = driverServiceClient.reserveDriver(
-                                driverId, tripId);
-
-                assertThat(result).isFalse();
+                assertThrows(
+                                org.springframework.web.client.RestClientException.class,
+                                () -> driverServiceClient.reserveDriver(driverId, tripId));
         }
 
         @Test

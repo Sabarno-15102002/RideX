@@ -27,14 +27,17 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 @SpringBootTest(properties = {
-        "eureka.client.enabled=false", "spring.cloud.discovery.enabled=false",
-        "spring.task.scheduling.enabled=false"
+        "eureka.client.enabled=false",
+        "spring.cloud.discovery.enabled=false",
+        "spring.task.scheduling.enabled=false",
+        "ridex.services.pricing.base-url=http://localhost:8087"
 })
 @Testcontainers
 class TripOutboxKafkaIntegrationTest {
-    @Container static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
-    @Container static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka-native:3.8.0"));
-
+    @Container
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
+    @Container
+    static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:3.8.0"));
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
         r.add("spring.datasource.url", POSTGRES::getJdbcUrl);
@@ -45,8 +48,11 @@ class TripOutboxKafkaIntegrationTest {
         r.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
     }
 
-    @Autowired OutboxEventRepository repository;
-    @Autowired OutboxPublisher publisher;
+    @Autowired
+    OutboxEventRepository repository;
+
+    @Autowired
+    OutboxPublisher publisher;
 
     @Test
     void tripRequestedOutbox_shouldPublishJsonToTripRequestedTopicAndMarkPublished() throws Exception {
@@ -82,7 +88,8 @@ class TripOutboxKafkaIntegrationTest {
 
     private static void await(java.util.function.BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (System.nanoTime() < deadline && !condition.getAsBoolean()) Thread.sleep(100);
+        while (System.nanoTime() < deadline && !condition.getAsBoolean())
+            Thread.sleep(100);
         assertThat(condition.getAsBoolean()).isTrue();
     }
 }

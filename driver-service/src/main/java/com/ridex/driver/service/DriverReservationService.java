@@ -16,4 +16,6 @@ public interface DriverReservationService {
 
     DriverReservation findDriverReservation(UUID tripId);
 
+    void releaseReservationForTripCancellation(UUID driverId, UUID tripId);
+
 }

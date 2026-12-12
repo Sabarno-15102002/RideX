@@ -19,6 +19,7 @@ import com.ridex.matching.config.MatchingMetrics;
 import com.ridex.matching.dto.response.NearbyDriverResponse;
 import com.ridex.matching.entity.OutboxEvent;
 import com.ridex.matching.event.TripRequestedEvent;
+import com.ridex.matching.exception.MatchingUnavailableException;
 import com.ridex.matching.repository.OutboxEventRepository;
 import com.ridex.matching.repository.ProcessedEventRepository;
 import com.ridex.matching.service.Impl.MatchingServiceImpl;
@@ -38,10 +39,12 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DataJpaTest(properties = {
                 "spring.jpa.hibernate.ddl-auto=validate",
@@ -193,7 +196,9 @@ class MatchingServicePostgresIntegrationTest {
         }
 
         @Test
-        void shouldNotPersistAnythingWhenNoNearbyDriversAreFound() {
+        @Transactional(propagation = Propagation.NOT_SUPPORTED)
+        void shouldRollbackEverythingWhenNoNearbyDriversAreFound() {
+
                 UUID eventId = UUID.randomUUID();
 
                 TripRequestedEvent event = createTripEvent(
@@ -206,7 +211,8 @@ class MatchingServicePostgresIntegrationTest {
                                 event.pickupLongitude(),
                                 5.0)).thenReturn(List.of());
 
-                matchingService.matchTrip(event);
+                assertThatThrownBy(() -> matchingService.matchTrip(event))
+                                .isInstanceOf(MatchingUnavailableException.class);
 
                 assertThat(processedEventRepository.findById(eventId))
                                 .isEmpty();
@@ -219,7 +225,9 @@ class MatchingServicePostgresIntegrationTest {
         }
 
         @Test
-        void shouldPersistProcessedEventButNotOutboxWhenAllReservationsFail() {
+        @Transactional(propagation = Propagation.NOT_SUPPORTED)
+        void shouldRollbackEverythingWhenAllReservationsFail() {
+
                 UUID eventId = UUID.randomUUID();
                 UUID tripId = UUID.randomUUID();
 
@@ -244,10 +252,11 @@ class MatchingServicePostgresIntegrationTest {
                 when(driverServiceClient.reserveDriver(secondDriverId, tripId))
                                 .thenReturn(false);
 
-                matchingService.matchTrip(event);
+                assertThatThrownBy(() -> matchingService.matchTrip(event))
+                                .isInstanceOf(MatchingUnavailableException.class);
 
                 assertThat(processedEventRepository.findById(eventId))
-                                .isPresent();
+                                .isEmpty();
 
                 assertThat(outboxEventRepository.findAll())
                                 .isEmpty();
@@ -263,7 +272,9 @@ class MatchingServicePostgresIntegrationTest {
         }
 
         @Test
-        void shouldNotPersistEventsWhenLocationServiceReturnsNoCandidates() {
+        @Transactional(propagation = Propagation.NOT_SUPPORTED)
+        void shouldRollbackEventWhenLocationServiceReturnsNoCandidates() {
+
                 UUID eventId = UUID.randomUUID();
 
                 TripRequestedEvent event = createTripEvent(
@@ -276,7 +287,8 @@ class MatchingServicePostgresIntegrationTest {
                                 event.pickupLongitude(),
                                 5.0)).thenReturn(List.of());
 
-                matchingService.matchTrip(event);
+                assertThatThrownBy(() -> matchingService.matchTrip(event))
+                                .isInstanceOf(MatchingUnavailableException.class);
 
                 assertThat(processedEventRepository.count()).isZero();
                 assertThat(outboxEventRepository.count()).isZero();
@@ -358,59 +370,170 @@ class MatchingServicePostgresIntegrationTest {
         }
 
         @Test
-        void shouldNotPersistOutboxEventWhenNoDriversAreFoundForRematching() {
-                TripRematchingEvent event = createRematchingEvent(
-                                UUID.randomUUID(),
-                                UUID.randomUUID(),
+        @Transactional(propagation = Propagation.NOT_SUPPORTED)
+        void shouldRollbackEventClaimWhenNoDriversAreFound() {
+
+                UUID eventId = UUID.randomUUID();
+
+                TripRequestedEvent event = createTripEvent(
+                                eventId,
                                 UUID.randomUUID(),
                                 UUID.randomUUID());
 
                 when(locationServiceClient.findNearbyDrivers(
                                 event.pickupLatitude(),
                                 event.pickupLongitude(),
-                                5.0)).thenReturn(List.of());
+                                5.0))
+                                .thenReturn(List.of());
 
-                matchingService.rematch(event);
+                assertThatThrownBy(() -> matchingService.matchTrip(event))
+                                .isInstanceOf(MatchingUnavailableException.class);
 
-                assertThat(outboxEventRepository.findAll()).isEmpty();
+                assertThat(processedEventRepository.findById(eventId))
+                                .isEmpty();
+
+                assertThat(outboxEventRepository.findAll())
+                                .isEmpty();
 
                 verifyNoInteractions(driverServiceClient);
-                verifyNoInteractions(matchingMetrics);
         }
 
         @Test
-        void shouldNotPersistOutboxEventWhenAllRematchingReservationsFail() {
+        @Transactional(propagation = Propagation.NOT_SUPPORTED)
+        void shouldRollbackEventClaimWhenAllReservationsFail() {
+
+                UUID eventId = UUID.randomUUID();
                 UUID tripId = UUID.randomUUID();
-                UUID firstDriver = UUID.randomUUID();
-                UUID secondDriver = UUID.randomUUID();
+
+                UUID firstDriverId = UUID.randomUUID();
+                UUID secondDriverId = UUID.randomUUID();
+
+                TripRequestedEvent event = createTripEvent(
+                                eventId, tripId, UUID.randomUUID());
+
+                when(locationServiceClient.findNearbyDrivers(
+                                event.pickupLatitude(),
+                                event.pickupLongitude(),
+                                5.0))
+                                .thenReturn(List.of(
+                                                new NearbyDriverResponse(firstDriverId, 1.0),
+                                                new NearbyDriverResponse(secondDriverId, 2.0)));
+
+                when(driverServiceClient.reserveDriver(any(UUID.class), eq(tripId)))
+                                .thenReturn(false);
+
+                assertThatThrownBy(() -> matchingService.matchTrip(event))
+                                .isInstanceOf(MatchingUnavailableException.class);
+
+                assertThat(processedEventRepository.findById(eventId))
+                                .isEmpty();
+
+                assertThat(outboxEventRepository.findAll())
+                                .isEmpty();
+
+                verify(driverServiceClient, times(2))
+                                .reserveDriver(any(UUID.class), eq(tripId));
+        }
+
+        @Test
+        @Transactional(propagation = Propagation.NOT_SUPPORTED)
+        void shouldRollbackEverythingWhenAllRematchingReservationsFail() {
+
+                UUID tripId = UUID.randomUUID();
+                UUID eventId = UUID.randomUUID();
+
+                UUID rejectedDriverId = UUID.randomUUID();
+                UUID firstDriverId = UUID.randomUUID();
+                UUID secondDriverId = UUID.randomUUID();
 
                 TripRematchingEvent event = createRematchingEvent(
-                                UUID.randomUUID(),
+                                eventId,
                                 tripId,
                                 UUID.randomUUID(),
-                                UUID.randomUUID());
+                                rejectedDriverId);
 
                 when(locationServiceClient.findNearbyDrivers(
                                 event.pickupLatitude(),
                                 event.pickupLongitude(),
                                 5.0)).thenReturn(List.of(
-                                                new NearbyDriverResponse(firstDriver, 1.0),
-                                                new NearbyDriverResponse(secondDriver, 2.0)));
+                                                new NearbyDriverResponse(firstDriverId, 1.0),
+                                                new NearbyDriverResponse(secondDriverId, 2.0)));
 
-                when(driverServiceClient.reserveDriver(firstDriver, tripId))
+                when(driverServiceClient.reserveDriver(firstDriverId, tripId))
                                 .thenReturn(false);
 
-                when(driverServiceClient.reserveDriver(secondDriver, tripId))
+                when(driverServiceClient.reserveDriver(secondDriverId, tripId))
                                 .thenReturn(false);
 
-                matchingService.rematch(event);
+                assertThatThrownBy(() -> matchingService.rematch(event))
+                                .isInstanceOf(MatchingUnavailableException.class);
 
-                assertThat(outboxEventRepository.findAll()).isEmpty();
+                assertThat(processedEventRepository.findById(eventId))
+                                .isEmpty();
+
+                assertThat(outboxEventRepository.findAll())
+                                .isEmpty();
 
                 verify(driverServiceClient, times(2))
                                 .reserveDriver(any(UUID.class), eq(tripId));
 
-                verify(matchingMetrics, never()).recordMatchingAttempt();
+                verify(matchingMetrics, never())
+                                .recordMatchingAttempt();
+        }
+
+        @Test
+        void shouldClaimEventOnlyOnce() {
+
+                UUID eventId = UUID.randomUUID();
+
+                int firstClaim = processedEventRepository.claimEvent(eventId);
+
+                int secondClaim = processedEventRepository.claimEvent(eventId);
+
+                assertThat(firstClaim).isEqualTo(1);
+                assertThat(secondClaim).isEqualTo(0);
+
+                assertThat(processedEventRepository.findById(eventId))
+                                .isPresent();
+        }
+
+        @Test
+        void shouldNotProcessDuplicateTripRequestedEvent() {
+
+                UUID eventId = UUID.randomUUID();
+                UUID tripId = UUID.randomUUID();
+                UUID driverId = UUID.randomUUID();
+
+                TripRequestedEvent event = createTripEvent(
+                                eventId, tripId, UUID.randomUUID());
+
+                when(locationServiceClient.findNearbyDrivers(
+                                event.pickupLatitude(),
+                                event.pickupLongitude(),
+                                5.0))
+                                .thenReturn(List.of(
+                                                new NearbyDriverResponse(driverId, 1.0)));
+
+                when(driverServiceClient.reserveDriver(driverId, tripId))
+                                .thenReturn(true);
+
+                matchingService.matchTrip(event);
+                matchingService.matchTrip(event);
+
+                assertThat(processedEventRepository.findById(eventId))
+                                .isPresent();
+
+                assertThat(outboxEventRepository.findAll())
+                                .hasSize(1);
+
+                verify(locationServiceClient, times(1))
+                                .findNearbyDrivers(
+                                                event.pickupLatitude(),
+                                                event.pickupLongitude(),
+                                                5.0);
+
+                verify(driverServiceClient, times(1))
+                                .reserveDriver(driverId, tripId);
         }
 
         private TripRematchingEvent createRematchingEvent(

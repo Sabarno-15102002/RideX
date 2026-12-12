@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: location-service
+
+  kafka:
+    bootstrap-servers: localhost:9092
+
+jwt:
+  secret: location-service-test-secret-key-must-be-at-least-32-bytes
+
+security:
+  internal-service:
+    token: location-service-test-internal-token-at-least-32-bytes
+
+ridex:
+  services:
+    trip:
+      base-url: http://localhost:8085
+
+  websocket:
+    allowed-origins: "http://localhost:3000,http://localhost:5173"

@@ -95,8 +95,7 @@ class PricingServiceClientTest {
                 String baseUrl = "http://localhost:"
                                 + server.getAddress().getPort();
 
-                pricingServiceClient = new PricingServiceClient(
-                                baseUrl, Duration.ofMillis(300));
+                pricingServiceClient = new PricingServiceClient(baseUrl, Duration.ofSeconds(3));
         }
 
         @AfterEach
@@ -151,6 +150,10 @@ class PricingServiceClientTest {
         @Test
         void getFareQuote_shouldThrowWhenRequestTimesOut() {
                 responseDelayMillis = 1000;
+
+                pricingServiceClient = new PricingServiceClient(
+                                "http://localhost:" + server.getAddress().getPort(),
+                                Duration.ofMillis(100));
 
                 assertThrows(
                                 ResourceAccessException.class,

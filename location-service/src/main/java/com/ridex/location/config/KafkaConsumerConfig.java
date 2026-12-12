@@ -16,6 +16,7 @@ import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JsonDeserializer;
 
 import com.ridex.location.event.DriverStatusChangedEvent;
+import com.ridex.location.event.TripCancelledEvent;
 import com.ridex.location.event.TripCompletedEvent;
 
 @Configuration
@@ -92,6 +93,18 @@ public class KafkaConsumerConfig {
         }
 
         @Bean
+        public ConsumerFactory<String, TripCancelledEvent> tripCancelledConsumerFactory() {
+
+                Map<String, Object> config = consumerProperties();
+
+                config.put(
+                                JsonDeserializer.VALUE_DEFAULT_TYPE,
+                                TripCancelledEvent.class);
+
+                return new DefaultKafkaConsumerFactory<>(config);
+        }
+
+        @Bean
         public ConcurrentKafkaListenerContainerFactory<String, DriverStatusChangedEvent> driverStatusChangedKafkaListenerContainerFactory(
                         ConsumerFactory<String, DriverStatusChangedEvent> consumerFactory,
                         DefaultErrorHandler errorHandler) {
@@ -113,6 +126,21 @@ public class KafkaConsumerConfig {
 
                 factory.setConsumerFactory(consumerFactory);
                 factory.setCommonErrorHandler(errorHandler);
+                enableObservation(factory);
+
+                return factory;
+        }
+
+        @Bean
+        public ConcurrentKafkaListenerContainerFactory<String, TripCancelledEvent> tripCancelledKafkaListenerContainerFactory(
+                        ConsumerFactory<String, TripCancelledEvent> consumerFactory,
+                        DefaultErrorHandler errorHandler) {
+
+                ConcurrentKafkaListenerContainerFactory<String, TripCancelledEvent> factory = new ConcurrentKafkaListenerContainerFactory<>();
+
+                factory.setConsumerFactory(consumerFactory);
+                factory.setCommonErrorHandler(errorHandler);
+
                 enableObservation(factory);
 
                 return factory;

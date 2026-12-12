@@ -1,0 +1,11 @@
+jwt:
+  secret: "ridex-test-secret-key-for-jwt-signing-only-123456789"
+
+spring:
+  cloud:
+    discovery:
+      enabled: false
+
+eureka:
+  client:
+    enabled: false

@@ -2,6 +2,7 @@ package com.ridex.driver.service;
 
 import java.util.UUID;
 
+import com.ridex.driver.event.TripCancelledEvent;
 import com.ridex.driver.event.TripCompletedEvent;
 
 public interface DriverTripService {
@@ -17,5 +18,7 @@ public interface DriverTripService {
     void completeTrip(UUID userId, UUID tripId);
 
     void handleTripCompleted(TripCompletedEvent event);
+
+    void handleTripCancelled(TripCancelledEvent event);
 
 }

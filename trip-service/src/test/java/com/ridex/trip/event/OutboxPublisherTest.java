@@ -133,4 +133,27 @@ class OutboxPublisherTest {
         assertNull(event.getPublishedAt());
     }
 
+    @Test
+    void publishEvents_shouldRouteCancelledEventToCancelledTopic() {
+        OutboxEvent event = event("TRIP_CANCELLED");
+
+        when(repository.findTop100ByPublishedAtIsNullOrderByCreatedAtAsc())
+                .thenReturn(List.of(event));
+        when(kafkaTemplate.send(
+                "trip.cancelled",
+                event.getAggregateId().toString(),
+                "{payload}"))
+                .thenReturn(successFuture());
+
+        publisher().publishEvents();
+
+        verify(kafkaTemplate).send(
+                "trip.cancelled",
+                event.getAggregateId().toString(),
+                "{payload}");
+
+        assertNotNull(event.getPublishedAt());
+        verify(repository).save(event);
+    }
+
 }

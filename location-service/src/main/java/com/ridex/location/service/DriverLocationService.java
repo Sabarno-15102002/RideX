@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import com.ridex.location.dto.response.NearbyDriverResponse;
 import com.ridex.location.event.DriverStatusChangedEvent;
+import com.ridex.location.event.TripCancelledEvent;
 import com.ridex.location.event.TripCompletedEvent;
 
 public interface DriverLocationService {
@@ -20,5 +21,7 @@ public interface DriverLocationService {
     void updateDriverStatus(UUID driverId, String status);
 
     void handleTripCompleted(TripCompletedEvent event);
+
+    void handleTripCancelled(TripCancelledEvent event);
 
 }

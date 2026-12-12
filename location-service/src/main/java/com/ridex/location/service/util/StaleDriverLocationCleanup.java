@@ -3,6 +3,8 @@ package com.ridex.location.service.util;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -15,65 +17,72 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class StaleDriverLocationCleanup {
 
-    private static final String DRIVER_LOCATIONS_KEY =
-            "ridex:drivers:locations";
+        private static final String DRIVER_LOCATIONS_KEY = "ridex:drivers:locations";
 
-    private static final String AVAILABLE_DRIVERS_KEY =
-            "ridex:drivers:available";
+        private static final String AVAILABLE_DRIVERS_KEY = "ridex:drivers:available";
 
-    private static final String DRIVER_LAST_SEEN_KEY =
-            "ridex:drivers:last-seen";
+        private static final String DRIVER_LAST_SEEN_KEY = "ridex:drivers:last-seen";
 
-    private final RedisTemplate<String, String> redisTemplate;
+        private static final String NEARBY_DRIVERS_CACHE = "nearbyDrivers";
 
-    @Value("${ridex.location.stale-after-seconds:30}")
-    private long staleAfterSeconds;
+        private final RedisTemplate<String, String> redisTemplate;
 
-    @Scheduled(
-            fixedDelayString = "${ridex.location.cleanup-interval-ms:10000}"
-    )
-    public void removeStaleDrivers() {
+        private final CacheManager cacheManager;
 
-        long cutoff =
-                System.currentTimeMillis()
-                        - (staleAfterSeconds * 1000);
+        @Value("${ridex.location.stale-after-seconds:30}")
+        private long staleAfterSeconds;
 
-        Set<String> staleDrivers =
-                redisTemplate.opsForZSet()
-                        .rangeByScore(
-                                DRIVER_LAST_SEEN_KEY,
-                                0,
-                                cutoff
-                        );
+        @Scheduled(fixedDelayString = "${ridex.location.cleanup-interval-ms:10000}")
+        public void removeStaleDrivers() {
 
-        if (staleDrivers == null || staleDrivers.isEmpty()) {
-            return;
+                long cutoff = System.currentTimeMillis()
+                                - (staleAfterSeconds * 1000);
+
+                Set<String> staleDrivers = redisTemplate.opsForZSet()
+                                .rangeByScore(
+                                                DRIVER_LAST_SEEN_KEY,
+                                                0,
+                                                cutoff);
+
+                if (staleDrivers == null || staleDrivers.isEmpty()) {
+                        return;
+                }
+
+                try {
+                        for (String driverId : staleDrivers) {
+
+                                redisTemplate.opsForGeo()
+                                                .remove(
+                                                                DRIVER_LOCATIONS_KEY,
+                                                                driverId);
+
+                                redisTemplate.opsForSet()
+                                                .remove(
+                                                                AVAILABLE_DRIVERS_KEY,
+                                                                driverId);
+
+                                redisTemplate.opsForZSet()
+                                                .remove(
+                                                                DRIVER_LAST_SEEN_KEY,
+                                                                driverId);
+
+                                log.info(
+                                                "Removed stale driver location: driverId={}",
+                                                driverId);
+                        }
+                } finally {
+                        evictNearbyDriversCache();
+                }
         }
 
-        for (String driverId : staleDrivers) {
+        private void evictNearbyDriversCache() {
 
-            redisTemplate.opsForGeo()
-                    .remove(
-                            DRIVER_LOCATIONS_KEY,
-                            driverId
-                    );
+                Cache cache = cacheManager.getCache(NEARBY_DRIVERS_CACHE);
 
-            redisTemplate.opsForSet()
-                    .remove(
-                            AVAILABLE_DRIVERS_KEY,
-                            driverId
-                    );
+                if (cache != null) {
+                        cache.clear();
 
-            redisTemplate.opsForZSet()
-                    .remove(
-                            DRIVER_LAST_SEEN_KEY,
-                            driverId
-                    );
-
-            log.info(
-                    "Removed stale driver location: driverId={}",
-                    driverId
-            );
+                        log.debug("Evicted nearbyDrivers cache after stale driver cleanup");
+                }
         }
-    }
 }

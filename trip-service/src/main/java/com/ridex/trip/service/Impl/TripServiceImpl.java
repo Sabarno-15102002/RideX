@@ -25,6 +25,7 @@ import com.ridex.trip.event.event.DriverRideExpiredEvent;
 import com.ridex.trip.event.event.DriverRideRejectedEvent;
 import com.ridex.trip.event.event.DriverTripCompletedEvent;
 import com.ridex.trip.event.event.DriverTripStartedEvent;
+import com.ridex.trip.event.event.TripCancelledEvent;
 import com.ridex.trip.event.event.TripCompletedEvent;
 import com.ridex.trip.event.event.TripRematchingEvent;
 import com.ridex.trip.event.event.TripRequestedEvent;
@@ -42,7 +43,7 @@ import lombok.extern.slf4j.Slf4j;
 
 @Service
 @RequiredArgsConstructor
-@Slf4j 
+@Slf4j
 public class TripServiceImpl implements TripService {
 
         private final TripRepository tripRepository;
@@ -106,8 +107,7 @@ public class TripServiceImpl implements TripService {
                                 trip.getDropoffLongitude(),
                                 trip.getStatus(),
                                 trip.getRequestedAt(),
-                                buildPaymentSummary(trip.getId())
-                );
+                                buildPaymentSummary(trip.getId()));
         }
 
         private PaymentSummary buildPaymentSummary(UUID tripId) {
@@ -122,10 +122,7 @@ public class TripServiceImpl implements TripService {
 
         @Override
         @Transactional
-        @CacheEvict(
-                cacheNames = "tripStatus",
-                key = "#event.tripId()"
-        )
+        @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#event.tripId()")
         public void assignDriver(DriverMatchRequestedEvent event) {
 
                 if (processedEventRepository.existsById(event.eventId())) {
@@ -140,18 +137,15 @@ public class TripServiceImpl implements TripService {
                                 && trip.getStatus() != TripStatus.REQUESTED) {
 
                         log.info(
-                                "Ignoring stale driver assignment event: eventId={}, tripId={}, status={}",
-                                event.eventId(),
-                                event.tripId(),
-                                trip.getStatus()
-                        );
+                                        "Ignoring stale driver assignment event: eventId={}, tripId={}, status={}",
+                                        event.eventId(),
+                                        event.tripId(),
+                                        trip.getStatus());
 
                         processedEventRepository.save(
-                                new ProcessedEvent(
-                                        event.eventId(),
-                                        Instant.now()
-                                )
-                        );
+                                        new ProcessedEvent(
+                                                        event.eventId(),
+                                                        Instant.now()));
 
                         return;
                 }
@@ -171,10 +165,7 @@ public class TripServiceImpl implements TripService {
 
         @Override
         @Transactional
-        @CacheEvict(
-                cacheNames = "tripStatus",
-                key = "#event.tripId()"
-        )
+        @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#event.tripId()")
         public void handleDriverRideAccepted(DriverRideAcceptedEvent event) {
 
                 if (processedEventRepository.existsById(event.eventId())) {
@@ -207,10 +198,7 @@ public class TripServiceImpl implements TripService {
 
         @Override
         @Transactional
-        @CacheEvict(
-                cacheNames = "tripStatus",
-                key = "#event.tripId()"
-        )
+        @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#event.tripId()")
         public void handleDriverRideRejected(DriverRideRejectedEvent event) {
 
                 if (processedEventRepository.existsById(event.eventId())) {
@@ -259,10 +247,7 @@ public class TripServiceImpl implements TripService {
 
         @Override
         @Transactional
-        @CacheEvict(
-                cacheNames = "tripStatus",
-                key = "#event.tripId()"
-        )
+        @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#event.tripId()")
         public void handleDriverRideExpired(DriverRideExpiredEvent event) {
 
                 if (processedEventRepository.existsById(event.eventId())) {
@@ -314,10 +299,7 @@ public class TripServiceImpl implements TripService {
 
         @Override
         @Transactional
-        @CacheEvict(
-                cacheNames = "tripStatus",
-                key = "#event.tripId()"
-        )
+        @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#event.tripId()")
         public void handleDriverArrived(DriverArrivedEvent event) {
 
                 if (processedEventRepository.existsById(event.eventId())) {
@@ -352,10 +334,7 @@ public class TripServiceImpl implements TripService {
 
         @Override
         @Transactional
-        @CacheEvict(
-                cacheNames = "tripStatus",
-                key = "#event.tripId()"
-        )
+        @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#event.tripId()")
         public void handleDriverTripStarted(DriverTripStartedEvent event) {
 
                 if (processedEventRepository.existsById(event.eventId())) {
@@ -391,10 +370,7 @@ public class TripServiceImpl implements TripService {
 
         @Override
         @Transactional
-        @CacheEvict(
-                cacheNames = "tripStatus",
-                key = "#event.tripId()"
-        )
+        @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#event.tripId()")
         public void handleDriverTripCompleted(
                         DriverTripCompletedEvent event) {
 
@@ -450,24 +426,25 @@ public class TripServiceImpl implements TripService {
         }
 
         @Override
-        @Cacheable(
-                cacheNames = "tripStatus",
-                key = "#tripId",
-                unless = "#result == null"
-        )
-        public TripStatusResponse getTripStatus(UUID tripId) {
+        @Cacheable(cacheNames = "tripStatus", key = "#tripId", unless = "#result == null")
+        public TripStatusResponse getTripStatus(UUID userId, UUID tripId) {
+                RiderIdentity riderIdentity = riderIdentityRepository.findById(userId)
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Rider profile not found"));
+
                 Trip trip = tripRepository.findById(tripId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
                                                 "Trip not found: " + tripId));
 
+                if (!trip.getRiderId().equals(riderIdentity.getRiderId())) {
+                        throw new IllegalOperationException(
+                                        "User is not authorized to access this trip");
+                }
+
                 return new TripStatusResponse(trip.getStatus());
         }
 
-        @Cacheable(
-                cacheNames = "tripDetails",
-                key = "#userId + ':' + #tripId",
-                unless = "#result == null"
-        )
+        @Cacheable(cacheNames = "tripDetails", key = "#tripId", unless = "#result == null")
         public TripResponse getTrip(UUID userId, UUID tripId) {
                 RiderIdentity riderIdentity = riderIdentityRepository.findById(userId)
                                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -483,5 +460,82 @@ public class TripServiceImpl implements TripService {
                 }
 
                 return toResponse(trip);
+        }
+
+        @Override
+        @Transactional
+        @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#tripId")
+        public void cancelTrip(UUID userId, UUID tripId) {
+
+                // Verify that the authenticated user has a rider profile.
+                RiderIdentity riderIdentity = riderIdentityRepository.findById(userId)
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Rider profile not found"));
+
+                // Lock the trip row to prevent concurrent cancellation races.
+                Trip trip = tripRepository.findByIdForUpdate(tripId)
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Trip not found: " + tripId));
+
+                // Verify trip ownership.
+                if (!trip.getRiderId().equals(riderIdentity.getRiderId())) {
+                        throw new IllegalOperationException(
+                                        "User is not authorized to cancel this trip");
+                }
+
+                // Make repeated cancellation requests idempotent.
+                if (trip.getStatus() == TripStatus.CANCELLED) {
+                        return;
+                }
+
+                // A completed trip cannot be cancelled.
+                if (trip.getStatus() == TripStatus.TRIP_COMPLETED) {
+                        throw new IllegalOperationException(
+                                        "A completed trip cannot be cancelled");
+                }
+
+                // Do not allow rider cancellation after the ride has started.
+                if (trip.getStatus() == TripStatus.TRIP_STARTED) {
+                        throw new IllegalOperationException(
+                                        "A trip cannot be cancelled after it has started");
+                }
+
+                // Only allow cancellation from valid pre-trip states.
+                if (trip.getStatus() != TripStatus.REQUESTED
+                                && trip.getStatus() != TripStatus.MATCHING
+                                && trip.getStatus() != TripStatus.DRIVER_ASSIGNED
+                                && trip.getStatus() != TripStatus.DRIVER_ARRIVING
+                                && trip.getStatus() != TripStatus.DRIVER_ARRIVED) {
+
+                        throw new IllegalOperationException(
+                                        "Trip cannot be cancelled in its current status: "
+                                                        + trip.getStatus());
+                }
+
+                Instant now = Instant.now();
+
+                trip.setStatus(TripStatus.CANCELLED);
+                trip.setCancelledAt(now);
+                trip.setUpdatedAt(now);
+
+                tripRepository.save(trip);
+
+                // Save the cancellation event in the SAME transaction.
+                TripCancelledEvent event = new TripCancelledEvent(
+                                UUID.randomUUID(),
+                                trip.getId(),
+                                trip.getRiderId(),
+                                trip.getDriverId(),
+                                now);
+
+                outboxEventService.saveTripCancelledEvent(event);
+
+                tripMetrics.tripCancelled();
+
+                log.info(
+                                "Trip cancelled: tripId={}, riderId={}, driverId={}",
+                                trip.getId(),
+                                trip.getRiderId(),
+                                trip.getDriverId());
         }
 }

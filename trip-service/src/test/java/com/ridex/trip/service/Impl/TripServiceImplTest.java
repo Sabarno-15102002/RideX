@@ -5,6 +5,7 @@ import com.ridex.trip.dto.PaymentStatus;
 import com.ridex.trip.dto.TripStatus;
 import com.ridex.trip.dto.request.CreateTripRequest;
 import com.ridex.trip.dto.response.TripResponse;
+import com.ridex.trip.dto.response.TripStatusResponse;
 import com.ridex.trip.entity.ProcessedEvent;
 import com.ridex.trip.entity.RiderIdentity;
 import com.ridex.trip.entity.Trip;
@@ -21,6 +22,8 @@ import com.ridex.trip.service.util.OutboxEventService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -563,19 +566,85 @@ class TripServiceImplTest {
         // ---------------------------------------------------------------------
 
         @Test
-        void getTripStatus_returnsCurrentStatus() {
-                Trip trip = tripWithStatus(TripStatus.TRIP_STARTED);
-                when(tripRepository.findById(tripId)).thenReturn(Optional.of(trip));
+        void getTripStatus_returnsCurrentStatusWhenAuthenticatedRiderOwnsTrip() {
+                UUID userId = UUID.randomUUID();
 
-                assertEquals(TripStatus.TRIP_STARTED, tripService.getTripStatus(tripId).status());
+                Trip trip = tripWithStatus(TripStatus.TRIP_STARTED);
+
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+
+                when(tripRepository.findById(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                TripStatusResponse response = tripService.getTripStatus(userId, tripId);
+
+                assertEquals(TripStatus.TRIP_STARTED, response.status());
+
+                verify(riderIdentityRepository).findById(userId);
+                verify(tripRepository).findById(tripId);
+        }
+
+        @Test
+        void getTripStatus_throwsWhenRiderIdentityDoesNotExist() {
+                UUID userId = UUID.randomUUID();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.empty());
+
+                assertThrows(
+                                ResourceNotFoundException.class,
+                                () -> tripService.getTripStatus(userId, tripId));
+
+                verify(tripRepository, never()).findById(any());
         }
 
         @Test
         void getTripStatus_throwsWhenTripDoesNotExist() {
-                when(tripRepository.findById(tripId)).thenReturn(Optional.empty());
+                UUID userId = UUID.randomUUID();
 
-                assertThrows(ResourceNotFoundException.class,
-                                () -> tripService.getTripStatus(tripId));
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+
+                when(tripRepository.findById(tripId))
+                                .thenReturn(Optional.empty());
+
+                assertThrows(
+                                ResourceNotFoundException.class,
+                                () -> tripService.getTripStatus(userId, tripId));
+        }
+
+        @Test
+        void getTripStatus_throwsWhenAuthenticatedRiderDoesNotOwnTrip() {
+                UUID userId = UUID.randomUUID();
+                UUID anotherRiderId = UUID.randomUUID();
+
+                Trip trip = tripWithStatus(TripStatus.TRIP_STARTED);
+
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(anotherRiderId)
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+
+                when(tripRepository.findById(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                assertThrows(
+                                IllegalOperationException.class,
+                                () -> tripService.getTripStatus(userId, tripId));
         }
 
         @Test
@@ -829,4 +898,178 @@ class TripServiceImplTest {
                                                                 eventId, tripId, driverId, Instant.now())));
         }
 
+        private void givenCancellableTrip(TripStatus status, UUID userId) {
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(tripWithStatus(status)));
+        }
+
+        @Test
+        void cancelTrip_cancelsRequestedTripAndCreatesOutboxEvent() {
+                UUID userId = UUID.randomUUID();
+                Trip trip = tripWithStatus(TripStatus.REQUESTED);
+
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                tripService.cancelTrip(userId, tripId);
+
+                assertEquals(TripStatus.CANCELLED, trip.getStatus());
+                assertNotNull(trip.getCancelledAt());
+                assertNotNull(trip.getUpdatedAt());
+
+                verify(tripRepository).save(trip);
+
+                ArgumentCaptor<TripCancelledEvent> eventCaptor = ArgumentCaptor.forClass(TripCancelledEvent.class);
+
+                verify(outboxEventService).saveTripCancelledEvent(eventCaptor.capture());
+
+                TripCancelledEvent event = eventCaptor.getValue();
+                assertEquals(tripId, event.tripId());
+                assertEquals(riderId, event.riderId());
+                assertEquals(driverId, event.driverId());
+                assertNotNull(event.eventId());
+                assertNotNull(event.cancelledAt());
+
+                verify(tripMetrics).tripCancelled();
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = TripStatus.class, names = {
+                        "REQUESTED",
+                        "MATCHING",
+                        "DRIVER_ASSIGNED",
+                        "DRIVER_ARRIVING",
+                        "DRIVER_ARRIVED"
+        })
+        void cancelTrip_allowsCancellationBeforeTripStarts(TripStatus status) {
+                UUID userId = UUID.randomUUID();
+                Trip trip = tripWithStatus(status);
+
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                tripService.cancelTrip(userId, tripId);
+
+                assertEquals(TripStatus.CANCELLED, trip.getStatus());
+                assertNotNull(trip.getCancelledAt());
+                verify(outboxEventService).saveTripCancelledEvent(any());
+        }
+
+        @Test
+        void cancelTrip_rejectsCancellationByAnotherRider() {
+                UUID userId = UUID.randomUUID();
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(UUID.randomUUID())
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(tripWithStatus(TripStatus.REQUESTED)));
+
+                assertThrows(IllegalOperationException.class,
+                                () -> tripService.cancelTrip(userId, tripId));
+
+                verify(tripRepository, never()).save(any());
+                verify(outboxEventService, never()).saveTripCancelledEvent(any());
+                verify(tripMetrics, never()).tripCancelled();
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = TripStatus.class, names = {
+                        "TRIP_STARTED",
+                        "TRIP_COMPLETED"
+        })
+        void cancelTrip_rejectsCancellationAfterTripHasStarted(TripStatus status) {
+                UUID userId = UUID.randomUUID();
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(tripWithStatus(status)));
+
+                assertThrows(IllegalOperationException.class,
+                                () -> tripService.cancelTrip(userId, tripId));
+
+                verify(tripRepository, never()).save(any());
+                verify(outboxEventService, never()).saveTripCancelledEvent(any());
+        }
+
+        @Test
+        void cancelTrip_alreadyCancelledTripDoesNotCreateDuplicateEvent() {
+                UUID userId = UUID.randomUUID();
+                Trip trip = tripWithStatus(TripStatus.CANCELLED);
+
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                assertDoesNotThrow(() -> tripService.cancelTrip(userId, tripId));
+
+                verify(tripRepository, never()).save(any());
+                verify(outboxEventService, never()).saveTripCancelledEvent(any());
+                verify(tripMetrics, never()).tripCancelled();
+        }
+
+        @Test
+        void cancelTrip_throwsWhenRiderIdentityDoesNotExist() {
+                UUID userId = UUID.randomUUID();
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.empty());
+
+                assertThrows(ResourceNotFoundException.class,
+                                () -> tripService.cancelTrip(userId, tripId));
+
+                verify(tripRepository, never()).findByIdForUpdate(any());
+        }
+
+        @Test
+        void cancelTrip_throwsWhenTripDoesNotExist() {
+                UUID userId = UUID.randomUUID();
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.empty());
+
+                assertThrows(ResourceNotFoundException.class,
+                                () -> tripService.cancelTrip(userId, tripId));
+        }
 }

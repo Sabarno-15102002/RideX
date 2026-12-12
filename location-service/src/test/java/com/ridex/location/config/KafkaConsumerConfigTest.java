@@ -33,4 +33,19 @@ class KafkaConsumerConfigTest {
         assertEquals(TripCompletedEvent.class,
                 factory.getConfigurationProperties().get("spring.json.value.default.type"));
     }
+
+    @Test
+    void createsTripCancelledConsumerWithExpectedType() {
+        KafkaConsumerConfig config = new KafkaConsumerConfig();
+
+        ReflectionTestUtils.setField(
+                config, "bootstrapServers", "kafka:9092");
+
+        var factory = (DefaultKafkaConsumerFactory<String, TripCancelledEvent>) config.tripCancelledConsumerFactory();
+
+        assertEquals(
+                TripCancelledEvent.class,
+                factory.getConfigurationProperties()
+                        .get("spring.json.value.default.type"));
+    }
 }

@@ -227,4 +227,24 @@ class TripRepositoryIntegrationTest {
                                 RuntimeException.class,
                                 () -> tripRepository.saveAndFlush(trip));
         }
+
+        @Test
+        void findByIdForUpdate_shouldReturnPersistedTrip() {
+                Trip trip = createTrip();
+                Trip saved = tripRepository.saveAndFlush(trip);
+
+                entityManager.clear();
+
+                Trip lockedTrip = tripRepository.findByIdForUpdate(saved.getId())
+                                .orElseThrow();
+
+                assertEquals(saved.getId(), lockedTrip.getId());
+                assertEquals(TripStatus.REQUESTED, lockedTrip.getStatus());
+        }
+
+        @Test
+        void findByIdForUpdate_shouldReturnEmptyForUnknownTrip() {
+                assertTrue(
+                                tripRepository.findByIdForUpdate(UUID.randomUUID()).isEmpty());
+        }
 }

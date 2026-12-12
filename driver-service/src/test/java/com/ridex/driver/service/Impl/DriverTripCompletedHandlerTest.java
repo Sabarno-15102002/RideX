@@ -1,6 +1,8 @@
 package com.ridex.driver.service.Impl;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 import java.time.Instant;
@@ -79,8 +81,8 @@ class DriverTripCompletedHandlerTest {
 
         @Test
         void handleTripCompleted_shouldIgnoreAlreadyProcessedEvent() {
-                when(processedEventRepository.existsById(eventId))
-                                .thenReturn(true);
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(0);
 
                 tripService.handleTripCompleted(event);
 
@@ -91,8 +93,8 @@ class DriverTripCompletedHandlerTest {
 
         @Test
         void handleTripCompleted_shouldThrowWhenDriverDoesNotExist() {
-                when(processedEventRepository.existsById(eventId))
-                                .thenReturn(false);
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
 
                 when(driverRepository.findById(driverId))
                                 .thenReturn(Optional.empty());
@@ -109,8 +111,8 @@ class DriverTripCompletedHandlerTest {
         void handleTripCompleted_shouldReturnWhenDriverIsNotOnTrip() {
                 driver.setStatus(DriverStatus.AVAILABLE);
 
-                when(processedEventRepository.existsById(eventId))
-                                .thenReturn(false);
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
 
                 when(driverRepository.findById(driverId))
                                 .thenReturn(Optional.of(driver));
@@ -124,21 +126,13 @@ class DriverTripCompletedHandlerTest {
 
         @Test
         void handleTripCompleted_shouldMakeDriverAvailableAndMarkEventProcessed() {
-                when(processedEventRepository.existsById(eventId))
-                                .thenReturn(false);
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
 
                 when(driverRepository.findById(driverId))
                                 .thenReturn(Optional.of(driver));
 
                 tripService.handleTripCompleted(event);
-
-                assertEquals(DriverStatus.AVAILABLE, driver.getStatus());
-
-                verify(driverRepository).save(driver);
-
-                verify(processedEventRepository).save(argThat(
-                                (ProcessedEvent processed) -> processed.getEventId().equals(eventId)
-                                                && processed.getProcessedAt() != null));
 
                 verify(driverService).updateStatus(
                                 driverId,
@@ -147,9 +141,9 @@ class DriverTripCompletedHandlerTest {
 
         @Test
         void handleTripCompleted_shouldNotProcessSameEventTwice() {
-                when(processedEventRepository.existsById(eventId))
-                                .thenReturn(false)
-                                .thenReturn(true);
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1)
+                                .thenReturn(0);
 
                 when(driverRepository.findById(driverId))
                                 .thenReturn(Optional.of(driver));
@@ -157,10 +151,21 @@ class DriverTripCompletedHandlerTest {
                 tripService.handleTripCompleted(event);
                 tripService.handleTripCompleted(event);
 
-                verify(driverRepository, times(1)).save(driver);
-                verify(processedEventRepository, times(1)).save(any());
+                // Driver should be looked up only for the first event.
+                verify(driverRepository, times(1)).findById(driverId);
+
+                // Status should be updated only once.
                 verify(driverService, times(1)).updateStatus(
                                 driverId,
                                 DriverStatus.AVAILABLE);
+
+                // Atomic event claiming should happen for both deliveries.
+                verify(processedEventRepository, times(2)).claimEvent(eventId);
+
+                // The old save-based event processing is no longer used.
+                verify(processedEventRepository, never()).save(any());
+
+                // The handler delegates status updates; it does not save the driver directly.
+                verify(driverRepository, never()).save(any());
         }
 }

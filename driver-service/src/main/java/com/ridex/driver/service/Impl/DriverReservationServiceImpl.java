@@ -19,6 +19,7 @@ import com.ridex.driver.exception.ResourceNotFoundException;
 import com.ridex.driver.repository.DriverRepository;
 import com.ridex.driver.repository.DriverReservationRepository;
 import com.ridex.driver.service.DriverReservationService;
+import com.ridex.driver.service.DriverService;
 import com.ridex.driver.service.utilities.OutboxEventService;
 import com.ridex.driver.utilities.DriverStatus;
 import com.ridex.driver.utilities.ReservationStatus;
@@ -36,6 +37,7 @@ public class DriverReservationServiceImpl implements DriverReservationService {
         private final DriverRepository driverRepository;
         private final DriverReservationRepository reservationRepository;
         private final OutboxEventService outboxEventService;
+        private final DriverService driverService;
 
         @Override
         @Transactional
@@ -103,13 +105,11 @@ public class DriverReservationServiceImpl implements DriverReservationService {
         public void acceptReservation(UUID driverId, UUID tripId) {
 
                 DriverReservation reservation = reservationRepository
-                                                        .findByTripIdAndStatusForUpdate(
-                                                                tripId,
-                                                                ReservationStatus.ACTIVE
-                                                        )
-                                                        .orElseThrow(() -> new ResourceNotFoundException(
-                                                                "Active reservation not found"
-                                                        ));
+                                .findByTripIdAndStatusForUpdate(
+                                                tripId,
+                                                ReservationStatus.ACTIVE)
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Active reservation not found"));
 
                 // 1. Verify ownership
                 if (!reservation.getDriverId().equals(driverId)) {
@@ -167,13 +167,11 @@ public class DriverReservationServiceImpl implements DriverReservationService {
         public void releaseReservation(UUID driverId, UUID tripId) {
 
                 DriverReservation reservation = reservationRepository
-                                                        .findByTripIdAndStatusForUpdate(
-                                                                tripId,
-                                                                ReservationStatus.ACTIVE
-                                                        )
-                                                        .orElseThrow(() -> new ResourceNotFoundException(
-                                                                "Active reservation not found"
-                                                        ));
+                                .findByTripIdAndStatusForUpdate(
+                                                tripId,
+                                                ReservationStatus.ACTIVE)
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Active reservation not found"));
 
                 if (!reservation.getDriverId().equals(driverId)) {
                         throw new ResourceNotFoundException(
@@ -234,9 +232,70 @@ public class DriverReservationServiceImpl implements DriverReservationService {
         @Override
         public DriverReservation findDriverReservation(UUID tripId) {
                 return reservationRepository
-                        .findByTripId(tripId)
-                        .orElseThrow(() -> new ResourceNotFoundException(
-                                "Reservation not found"
-                        ));
+                                .findFirstByTripIdOrderByCreatedAtDescIdDesc(tripId)
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Reservation not found"));
+        }
+
+        @Override
+        @Transactional
+        public void releaseReservationForTripCancellation(
+                        UUID driverId,
+                        UUID tripId) {
+
+                List<DriverReservation> reservations = reservationRepository.findByTripIdAndStatusesForUpdate(
+                                tripId,
+                                List.of(
+                                                ReservationStatus.ACTIVE,
+                                                ReservationStatus.ACCEPTED));
+
+                // No active or accepted reservation means this event has
+                // nothing left to release. This also makes retries safe.
+                if (reservations.isEmpty()) {
+                        return;
+                }
+
+                DriverReservation reservation = reservations.get(0);
+
+                if (!reservation.getDriverId().equals(driverId)) {
+                        throw new IllegalStateException(
+                                        "Cancellation driver does not own the current reservation");
+                }
+
+                ReservationStatus previousStatus = reservation.getStatus();
+
+                Instant now = Instant.now();
+
+                reservation.setStatus(ReservationStatus.RELEASED);
+                reservation.setUpdatedAt(now);
+
+                reservationRepository.save(reservation);
+
+                // An accepted reservation means the driver was moved to ON_TRIP.
+                // Return them to AVAILABLE when cancellation happens before trip start.
+                if (previousStatus == ReservationStatus.ACCEPTED) {
+
+                        Driver driver = driverRepository.findById(driverId)
+                                        .orElseThrow(() -> new ResourceNotFoundException(
+                                                        "Driver not found: " + driverId));
+
+                        boolean hasAnotherAcceptedReservation = reservationRepository.existsByDriverIdAndStatus(
+                                        driverId,
+                                        ReservationStatus.ACCEPTED);
+
+                        if (driver.getStatus() == DriverStatus.ON_TRIP
+                                        && !hasAnotherAcceptedReservation) {
+
+                                driverService.updateStatus(
+                                                driverId,
+                                                DriverStatus.AVAILABLE);
+                        }
+                }
+
+                log.info(
+                                "Released driver reservation after trip cancellation: driverId={}, tripId={}, previousStatus={}",
+                                driverId,
+                                tripId,
+                                previousStatus);
         }
 }

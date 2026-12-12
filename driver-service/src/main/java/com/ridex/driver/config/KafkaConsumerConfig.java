@@ -14,6 +14,8 @@ import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JsonDeserializer;
+
+import com.ridex.driver.event.TripCancelledEvent;
 import com.ridex.driver.event.TripCompletedEvent;
 
 @Configuration
@@ -78,6 +80,18 @@ public class KafkaConsumerConfig {
         }
 
         @Bean
+        public ConsumerFactory<String, TripCancelledEvent> tripCancelledConsumerFactory() {
+
+                Map<String, Object> config = consumerProperties();
+
+                config.put(
+                                JsonDeserializer.VALUE_DEFAULT_TYPE,
+                                TripCancelledEvent.class);
+
+                return new DefaultKafkaConsumerFactory<>(config);
+        }
+
+        @Bean
         public ConcurrentKafkaListenerContainerFactory<String, TripCompletedEvent> tripCompletedKafkaListenerContainerFactory(
                         ConsumerFactory<String, TripCompletedEvent> consumerFactory,
                         DefaultErrorHandler errorHandler) {
@@ -92,51 +106,57 @@ public class KafkaConsumerConfig {
         }
 
         @Bean
+        public ConcurrentKafkaListenerContainerFactory<String, TripCancelledEvent> tripCancelledKafkaListenerContainerFactory(
+                        ConsumerFactory<String, TripCancelledEvent> consumerFactory,
+                        DefaultErrorHandler errorHandler) {
+
+                ConcurrentKafkaListenerContainerFactory<String, TripCancelledEvent> factory = new ConcurrentKafkaListenerContainerFactory<>();
+
+                factory.setConsumerFactory(consumerFactory);
+                factory.setCommonErrorHandler(errorHandler);
+                enableObservation(factory);
+
+                return factory;
+        }
+
+        @Bean
         public ConsumerFactory<String, String> dltTestConsumerFactory() {
 
                 Map<String, Object> config = new HashMap<>();
 
                 config.put(
-                        ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG,
-                        bootstrapServers
-                );
+                                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG,
+                                bootstrapServers);
 
                 config.put(
-                        ConsumerConfig.GROUP_ID_CONFIG,
-                        "ridex-dlt-test-group"
-                );
+                                ConsumerConfig.GROUP_ID_CONFIG,
+                                "ridex-dlt-test-group");
 
                 config.put(
-                        ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG,
-                        StringDeserializer.class
-                );
+                                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG,
+                                StringDeserializer.class);
 
                 config.put(
-                        ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
-                        StringDeserializer.class
-                );
+                                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
+                                StringDeserializer.class);
 
                 config.put(
-                        ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG,
-                        false
-                );
+                                ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG,
+                                false);
 
                 config.put(
-                        ConsumerConfig.AUTO_OFFSET_RESET_CONFIG,
-                        "earliest"
-                );
+                                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG,
+                                "earliest");
 
                 return new DefaultKafkaConsumerFactory<>(config);
         }
 
         @Bean
-        public ConcurrentKafkaListenerContainerFactory<String, String>
-                dltTestKafkaListenerContainerFactory(
+        public ConcurrentKafkaListenerContainerFactory<String, String> dltTestKafkaListenerContainerFactory(
                         ConsumerFactory<String, String> dltTestConsumerFactory,
                         DefaultErrorHandler errorHandler) {
 
-                ConcurrentKafkaListenerContainerFactory<String, String> factory =
-                        new ConcurrentKafkaListenerContainerFactory<>();
+                ConcurrentKafkaListenerContainerFactory<String, String> factory = new ConcurrentKafkaListenerContainerFactory<>();
 
                 factory.setConsumerFactory(dltTestConsumerFactory);
                 factory.setCommonErrorHandler(errorHandler);

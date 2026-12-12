@@ -7,6 +7,7 @@ import com.ridex.matching.config.MatchingMetrics;
 import com.ridex.matching.dto.response.NearbyDriverResponse;
 import com.ridex.matching.event.DriverMatchRequestedEvent;
 import com.ridex.matching.event.TripRematchingEvent;
+import com.ridex.matching.exception.MatchingUnavailableException;
 import com.ridex.matching.repository.ProcessedEventRepository;
 import com.ridex.matching.service.util.OutboxEventService;
 
@@ -73,22 +74,28 @@ class MatchingServiceRematchTest {
                                 12.9352,
                                 77.6245,
                                 Instant.now());
+
+                lenient().when(processedEventRepository.claimEvent(any(UUID.class))).thenReturn(1);
         }
 
         @Test
-        void rematch_shouldReturnWhenNoNearbyDriversFound() {
+        void rematch_shouldThrowWhenNoNearbyDriversFound() {
+
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
+
                 when(locationServiceClient.findNearbyDrivers(
-                                12.9716, 77.5946, 5.0)).thenReturn(List.of());
+                                12.9716, 77.5946, 5.0))
+                                .thenReturn(List.of());
 
-                matchingService.rematch(rematchingEvent);
+                assertThrows(
+                                MatchingUnavailableException.class,
+                                () -> matchingService.rematch(rematchingEvent));
 
-                verify(locationServiceClient).findNearbyDrivers(
-                                12.9716, 77.5946, 5.0);
+                verify(processedEventRepository).claimEvent(eventId);
 
                 verifyNoInteractions(driverServiceClient);
                 verifyNoInteractions(outboxEventService);
-                verifyNoInteractions(matchingMetrics);
-                verifyNoInteractions(processedEventRepository);
         }
 
         @Test
@@ -167,25 +174,30 @@ class MatchingServiceRematchTest {
         }
 
         @Test
-        void rematch_shouldNotPublishEventWhenAllReservationsFail() {
-                NearbyDriverResponse firstCandidate = new NearbyDriverResponse(replacementDriverId, 1.0);
+        void rematch_shouldThrowWhenAllReservationsFail() {
 
-                NearbyDriverResponse secondCandidate = new NearbyDriverResponse(UUID.randomUUID(), 2.0);
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
+
+                NearbyDriverResponse first = new NearbyDriverResponse(replacementDriverId, 1.0);
+
+                NearbyDriverResponse second = new NearbyDriverResponse(UUID.randomUUID(), 2.0);
 
                 when(locationServiceClient.findNearbyDrivers(
                                 anyDouble(), anyDouble(), anyDouble()))
-                                .thenReturn(List.of(firstCandidate, secondCandidate));
+                                .thenReturn(List.of(first, second));
 
                 when(driverServiceClient.reserveDriver(any(UUID.class), eq(tripId)))
                                 .thenReturn(false);
 
-                matchingService.rematch(rematchingEvent);
+                assertThrows(
+                                MatchingUnavailableException.class,
+                                () -> matchingService.rematch(rematchingEvent));
 
                 verify(driverServiceClient, times(2))
                                 .reserveDriver(any(UUID.class), eq(tripId));
 
                 verifyNoInteractions(outboxEventService);
-                verifyNoInteractions(matchingMetrics);
         }
 
         @Test
@@ -201,7 +213,7 @@ class MatchingServiceRematchTest {
                 verifyNoInteractions(driverServiceClient);
                 verifyNoInteractions(outboxEventService);
                 verifyNoInteractions(matchingMetrics);
-                verifyNoInteractions(processedEventRepository);
+                verify(processedEventRepository).claimEvent(rematchingEvent.eventId());
         }
 
         @Test
@@ -222,5 +234,50 @@ class MatchingServiceRematchTest {
                                 .saveDriverMatchRequestedEvent(any());
 
                 verify(matchingMetrics, never()).recordMatchingAttempt();
+        }
+
+        @Test
+        void rematch_shouldIgnoreDuplicateEvent() {
+
+                when(processedEventRepository.claimEvent(any(UUID.class)))
+                                .thenReturn(0);
+
+                matchingService.rematch(rematchingEvent);
+
+                verify(processedEventRepository)
+                                .claimEvent(rematchingEvent.eventId());
+
+                verifyNoInteractions(locationServiceClient);
+                verifyNoInteractions(driverServiceClient);
+                verifyNoInteractions(outboxEventService);
+        }
+
+        @Test
+        void rematch_shouldSkipRejectedDriver() {
+
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
+
+                NearbyDriverResponse rejectedDriver = new NearbyDriverResponse(rejectedDriverId, 0.5);
+
+                NearbyDriverResponse replacementDriver = new NearbyDriverResponse(replacementDriverId, 1.2);
+
+                when(locationServiceClient.findNearbyDrivers(
+                                anyDouble(), anyDouble(), anyDouble()))
+                                .thenReturn(List.of(rejectedDriver, replacementDriver));
+
+                when(driverServiceClient.reserveDriver(replacementDriverId, tripId))
+                                .thenReturn(true);
+
+                matchingService.rematch(rematchingEvent);
+
+                verify(driverServiceClient, never())
+                                .reserveDriver(rejectedDriverId, tripId);
+
+                verify(driverServiceClient)
+                                .reserveDriver(replacementDriverId, tripId);
+
+                verify(outboxEventService)
+                                .saveDriverMatchRequestedEvent(any());
         }
 }
