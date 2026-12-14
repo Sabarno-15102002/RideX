@@ -3,238 +3,250 @@ package com.ridex.location.websocket;
 import com.ridex.location.dto.request.DriverLocationUpdate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import java.time.Instant;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class ActiveTripLocationSubscriptionRegistryTest {
 
-    private SimpMessagingTemplate messagingTemplate;
-    private ActiveTripLocationSubscriptionRegistry registry;
+        private SimpMessagingTemplate messagingTemplate;
+        private ActiveTripLocationSubscriptionRegistry registry;
 
-    private UUID riderId;
-    private UUID driverId;
-    private UUID tripId;
+        private UUID riderId;
+        private UUID driverId;
+        private UUID tripId;
 
-    @BeforeEach
-    void setUp() {
-        messagingTemplate = mock(SimpMessagingTemplate.class);
-        registry = new ActiveTripLocationSubscriptionRegistry(messagingTemplate);
+        @BeforeEach
+        @SuppressWarnings("unchecked")
+        void setUp() {
+                messagingTemplate = mock(SimpMessagingTemplate.class);
 
-        riderId = UUID.randomUUID();
-        driverId = UUID.randomUUID();
-        tripId = UUID.randomUUID();
-    }
+                ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider = mock(ObjectProvider.class);
 
-    @Test
-    void publishLocation_sendsUpdateToMatchingTripSubscriber() {
-        registry.register(
-                "session-1", "subscription-1",
-                riderId, tripId, driverId);
+                when(messagingTemplateProvider.getObject())
+                                .thenReturn(messagingTemplate);
 
-        DriverLocationUpdate update = new DriverLocationUpdate(
-                driverId, 12.9, 77.6, Instant.now());
+                registry = new ActiveTripLocationSubscriptionRegistry(
+                                messagingTemplateProvider);
 
-        registry.publishLocation(driverId, update);
+                riderId = UUID.randomUUID();
+                driverId = UUID.randomUUID();
+                tripId = UUID.randomUUID();
+        }
 
-        verify(messagingTemplate).convertAndSendToUser(
-                riderId.toString(),
-                "/queue/trips/" + tripId + "/drivers/" + driverId + "/location",
-                update);
-    }
+        @Test
+        void publishLocation_sendsUpdateToMatchingTripSubscriber() {
+                registry.register(
+                                "session-1", "subscription-1",
+                                riderId, tripId, driverId);
 
-    @Test
-    void publishLocation_doesNotSendToUnrelatedDriverSubscribers() {
-        UUID anotherDriverId = UUID.randomUUID();
+                DriverLocationUpdate update = new DriverLocationUpdate(
+                                driverId, 12.9, 77.6, Instant.now());
 
-        registry.register(
-                "session-1", "subscription-1",
-                riderId, tripId, anotherDriverId);
+                registry.publishLocation(driverId, update);
 
-        registry.publishLocation(
-                driverId,
-                new DriverLocationUpdate(
-                        driverId, 12.9, 77.6, Instant.now()));
+                verify(messagingTemplate).convertAndSendToUser(
+                                riderId.toString(),
+                                "/queue/trips/" + tripId + "/drivers/" + driverId + "/location",
+                                update);
+        }
 
-        verifyNoInteractions(messagingTemplate);
-    }
+        @Test
+        void publishLocation_doesNotSendToUnrelatedDriverSubscribers() {
+                UUID anotherDriverId = UUID.randomUUID();
 
-    @Test
-    void publishLocation_deduplicatesMultipleSubscriptionsForSameRecipient() {
-        registry.register(
-                "session-1", "subscription-1",
-                riderId, tripId, driverId);
+                registry.register(
+                                "session-1", "subscription-1",
+                                riderId, tripId, anotherDriverId);
 
-        registry.register(
-                "session-2", "subscription-2",
-                riderId, tripId, driverId);
+                registry.publishLocation(
+                                driverId,
+                                new DriverLocationUpdate(
+                                                driverId, 12.9, 77.6, Instant.now()));
 
-        DriverLocationUpdate update = new DriverLocationUpdate(
-                driverId, 12.9, 77.6, Instant.now());
+                verifyNoInteractions(messagingTemplate);
+        }
 
-        registry.publishLocation(driverId, update);
+        @Test
+        void publishLocation_deduplicatesMultipleSubscriptionsForSameRecipient() {
+                registry.register(
+                                "session-1", "subscription-1",
+                                riderId, tripId, driverId);
 
-        verify(messagingTemplate, times(1)).convertAndSendToUser(
-                eq(riderId.toString()),
-                eq("/queue/trips/" + tripId + "/drivers/" + driverId + "/location"),
-                eq(update));
-    }
+                registry.register(
+                                "session-2", "subscription-2",
+                                riderId, tripId, driverId);
 
-    @Test
-    void revokeTrip_removesSubscriptionsAndNotifiesAffectedRiders() {
-        UUID anotherRiderId = UUID.randomUUID();
+                DriverLocationUpdate update = new DriverLocationUpdate(
+                                driverId, 12.9, 77.6, Instant.now());
 
-        registry.register(
-                "session-1", "subscription-1",
-                riderId, tripId, driverId);
+                registry.publishLocation(driverId, update);
 
-        registry.register(
-                "session-2", "subscription-2",
-                anotherRiderId, tripId, driverId);
+                verify(messagingTemplate, times(1)).convertAndSendToUser(
+                                eq(riderId.toString()),
+                                eq("/queue/trips/" + tripId + "/drivers/" + driverId + "/location"),
+                                eq(update));
+        }
 
-        registry.revokeTrip(tripId, "TRIP_CANCELLED");
+        @Test
+        void revokeTrip_removesSubscriptionsAndNotifiesAffectedRiders() {
+                UUID anotherRiderId = UUID.randomUUID();
 
-        verify(messagingTemplate, times(2)).convertAndSendToUser(
-                anyString(),
-                eq("/queue/trip-location-revoked"),
-                any(ActiveTripLocationSubscriptionRegistry.RevocationMessage.class));
+                registry.register(
+                                "session-1", "subscription-1",
+                                riderId, tripId, driverId);
 
-        DriverLocationUpdate update = new DriverLocationUpdate(
-                driverId, 12.9, 77.6, Instant.now());
+                registry.register(
+                                "session-2", "subscription-2",
+                                anotherRiderId, tripId, driverId);
 
-        registry.publishLocation(driverId, update);
+                registry.revokeTrip(tripId, "TRIP_CANCELLED");
 
-        // Both subscriptions were revoked.
-        verify(messagingTemplate, times(2)).convertAndSendToUser(
-                anyString(),
-                eq("/queue/trip-location-revoked"),
-                any(ActiveTripLocationSubscriptionRegistry.RevocationMessage.class));
-    }
+                verify(messagingTemplate, times(2)).convertAndSendToUser(
+                                anyString(),
+                                eq("/queue/trip-location-revoked"),
+                                any(ActiveTripLocationSubscriptionRegistry.RevocationMessage.class));
 
-    @Test
-    void revokeTrip_doesNotRemoveSubscriptionsForOtherTrips() {
-        UUID anotherTripId = UUID.randomUUID();
-        UUID anotherDriverId = UUID.randomUUID();
+                DriverLocationUpdate update = new DriverLocationUpdate(
+                                driverId, 12.9, 77.6, Instant.now());
 
-        registry.register(
-                "session-1", "subscription-1",
-                riderId, tripId, driverId);
+                registry.publishLocation(driverId, update);
 
-        registry.register(
-                "session-2", "subscription-2",
-                riderId, anotherTripId, anotherDriverId);
+                // Both subscriptions were revoked.
+                verify(messagingTemplate, times(2)).convertAndSendToUser(
+                                anyString(),
+                                eq("/queue/trip-location-revoked"),
+                                any(ActiveTripLocationSubscriptionRegistry.RevocationMessage.class));
+        }
 
-        registry.revokeTrip(tripId, "TRIP_CANCELLED");
+        @Test
+        void revokeTrip_doesNotRemoveSubscriptionsForOtherTrips() {
+                UUID anotherTripId = UUID.randomUUID();
+                UUID anotherDriverId = UUID.randomUUID();
 
-        DriverLocationUpdate update = new DriverLocationUpdate(
-                anotherDriverId, 12.9, 77.6, Instant.now());
+                registry.register(
+                                "session-1", "subscription-1",
+                                riderId, tripId, driverId);
 
-        registry.publishLocation(anotherDriverId, update);
+                registry.register(
+                                "session-2", "subscription-2",
+                                riderId, anotherTripId, anotherDriverId);
 
-        verify(messagingTemplate).convertAndSendToUser(
-                riderId.toString(),
-                "/queue/trips/" + anotherTripId
-                        + "/drivers/" + anotherDriverId + "/location",
-                update);
-    }
+                registry.revokeTrip(tripId, "TRIP_CANCELLED");
 
-    @Test
-    void revokeTrip_isIdempotent() {
-        registry.register(
-                "session-1", "subscription-1",
-                riderId, tripId, driverId);
+                DriverLocationUpdate update = new DriverLocationUpdate(
+                                anotherDriverId, 12.9, 77.6, Instant.now());
 
-        assertDoesNotThrow(() -> {
-            registry.revokeTrip(tripId, "TRIP_CANCELLED");
-            registry.revokeTrip(tripId, "TRIP_CANCELLED");
-        });
+                registry.publishLocation(anotherDriverId, update);
 
-        verify(messagingTemplate, times(1)).convertAndSendToUser(
-                eq(riderId.toString()),
-                eq("/queue/trip-location-revoked"),
-                any(ActiveTripLocationSubscriptionRegistry.RevocationMessage.class));
-    }
+                verify(messagingTemplate).convertAndSendToUser(
+                                riderId.toString(),
+                                "/queue/trips/" + anotherTripId
+                                                + "/drivers/" + anotherDriverId + "/location",
+                                update);
+        }
 
-    @Test
-    void removeSession_removesAllSubscriptionsForSession() {
-        registry.register(
-                "session-1", "subscription-1",
-                riderId, tripId, driverId);
+        @Test
+        void revokeTrip_isIdempotent() {
+                registry.register(
+                                "session-1", "subscription-1",
+                                riderId, tripId, driverId);
 
-        registry.register(
-                "session-1", "subscription-2",
-                riderId, tripId, driverId);
+                assertDoesNotThrow(() -> {
+                        registry.revokeTrip(tripId, "TRIP_CANCELLED");
+                        registry.revokeTrip(tripId, "TRIP_CANCELLED");
+                });
 
-        registry.register(
-                "session-2", "subscription-3",
-                riderId, tripId, driverId);
+                verify(messagingTemplate, times(1)).convertAndSendToUser(
+                                eq(riderId.toString()),
+                                eq("/queue/trip-location-revoked"),
+                                any(ActiveTripLocationSubscriptionRegistry.RevocationMessage.class));
+        }
 
-        registry.removeSession("session-1");
+        @Test
+        void removeSession_removesAllSubscriptionsForSession() {
+                registry.register(
+                                "session-1", "subscription-1",
+                                riderId, tripId, driverId);
 
-        registry.publishLocation(
-                driverId,
-                new DriverLocationUpdate(
-                        driverId, 12.9, 77.6, Instant.now()));
+                registry.register(
+                                "session-1", "subscription-2",
+                                riderId, tripId, driverId);
 
-        verify(messagingTemplate, times(1)).convertAndSendToUser(
-                eq(riderId.toString()),
-                anyString(),
-                any(DriverLocationUpdate.class));
-    }
+                registry.register(
+                                "session-2", "subscription-3",
+                                riderId, tripId, driverId);
 
-    @Test
-    void removeSubscription_removesOnlySpecifiedSubscription() {
-        registry.register(
-                "session-1", "subscription-1",
-                riderId, tripId, driverId);
+                registry.removeSession("session-1");
 
-        registry.register(
-                "session-1", "subscription-2",
-                riderId, tripId, driverId);
+                registry.publishLocation(
+                                driverId,
+                                new DriverLocationUpdate(
+                                                driverId, 12.9, 77.6, Instant.now()));
 
-        registry.remove("session-1", "subscription-1");
+                verify(messagingTemplate, times(1)).convertAndSendToUser(
+                                eq(riderId.toString()),
+                                anyString(),
+                                any(DriverLocationUpdate.class));
+        }
 
-        registry.publishLocation(
-                driverId,
-                new DriverLocationUpdate(
-                        driverId, 12.9, 77.6, Instant.now()));
+        @Test
+        void removeSubscription_removesOnlySpecifiedSubscription() {
+                registry.register(
+                                "session-1", "subscription-1",
+                                riderId, tripId, driverId);
 
-        verify(messagingTemplate, times(1)).convertAndSendToUser(
-                eq(riderId.toString()),
-                anyString(),
-                any(DriverLocationUpdate.class));
-    }
+                registry.register(
+                                "session-1", "subscription-2",
+                                riderId, tripId, driverId);
 
-    @Test
-    void removeHandlesNullArguments() {
-        registry.register(
-                "session-1", "subscription-1",
-                riderId, tripId, driverId);
+                registry.remove("session-1", "subscription-1");
 
-        assertDoesNotThrow(() -> registry.remove(null, "subscription-1"));
-        assertDoesNotThrow(() -> registry.remove("session-1", null));
-        assertDoesNotThrow(() -> registry.removeSession(null));
+                registry.publishLocation(
+                                driverId,
+                                new DriverLocationUpdate(
+                                                driverId, 12.9, 77.6, Instant.now()));
 
-        registry.publishLocation(
-                driverId,
-                new DriverLocationUpdate(
-                        driverId, 12.9, 77.6, Instant.now()));
+                verify(messagingTemplate, times(1)).convertAndSendToUser(
+                                eq(riderId.toString()),
+                                anyString(),
+                                any(DriverLocationUpdate.class));
+        }
 
-        verify(messagingTemplate).convertAndSendToUser(
-                eq(riderId.toString()),
-                anyString(),
-                any(DriverLocationUpdate.class));
-    }
+        @Test
+        void removeHandlesNullArguments() {
+                registry.register(
+                                "session-1", "subscription-1",
+                                riderId, tripId, driverId);
 
-    @Test
-    void revokeTrip_handlesUnknownTrip() {
-        assertDoesNotThrow(
-                () -> registry.revokeTrip(UUID.randomUUID(), "TRIP_CANCELLED"));
+                assertDoesNotThrow(() -> registry.remove(null, "subscription-1"));
+                assertDoesNotThrow(() -> registry.remove("session-1", null));
+                assertDoesNotThrow(() -> registry.removeSession(null));
 
-        verifyNoInteractions(messagingTemplate);
-    }
+                registry.publishLocation(
+                                driverId,
+                                new DriverLocationUpdate(
+                                                driverId, 12.9, 77.6, Instant.now()));
+
+                verify(messagingTemplate).convertAndSendToUser(
+                                eq(riderId.toString()),
+                                anyString(),
+                                any(DriverLocationUpdate.class));
+        }
+
+        @Test
+        void revokeTrip_handlesUnknownTrip() {
+                assertDoesNotThrow(
+                                () -> registry.revokeTrip(UUID.randomUUID(), "TRIP_CANCELLED"));
+
+                verifyNoInteractions(messagingTemplate);
+        }
 }

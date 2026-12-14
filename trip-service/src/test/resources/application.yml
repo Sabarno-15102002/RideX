@@ -9,3 +9,7 @@ spring:
 eureka:
   client:
     enabled: false
+
+security:
+  internal-service:
+    token: trip-service-test-internal-token-at-least-32-bytes

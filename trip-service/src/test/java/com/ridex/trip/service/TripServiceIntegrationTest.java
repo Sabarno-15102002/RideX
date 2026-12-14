@@ -535,4 +535,265 @@ class TripServiceIntegrationTest {
                 assertTrue(processedEventRepository.existsById(losingEventId));
                 assertEquals(2, processedEventRepository.count());
         }
+
+        @Test
+        void cancellationAndDriverAcceptance_shouldAlwaysEndWithCancelledTrip()
+                        throws Exception {
+
+                TripResponse created = createTrip();
+
+                UUID tripId = created.id();
+                UUID userId = riderIdentityRepository.findAll().get(0).getUserId();
+                UUID driverId = UUID.randomUUID();
+
+                Trip trip = tripRepository.findById(tripId).orElseThrow();
+                trip.setDriverId(driverId);
+                trip.setStatus(TripStatus.DRIVER_ASSIGNED);
+                tripRepository.saveAndFlush(trip);
+
+                DriverRideAcceptedEvent acceptedEvent = new DriverRideAcceptedEvent(
+                                UUID.randomUUID(),
+                                tripId,
+                                driverId,
+                                Instant.now());
+
+                Throwable[] outcomes = runConcurrently(
+                                () -> tripService.cancelTrip(userId, tripId),
+                                () -> tripService.handleDriverRideAccepted(acceptedEvent));
+
+                assertAllowedConcurrencyOutcome(outcomes[0]);
+                assertAllowedConcurrencyOutcome(outcomes[1]);
+
+                Trip finalTrip = tripRepository.findById(tripId).orElseThrow();
+
+                assertEquals(
+                                TripStatus.CANCELLED,
+                                finalTrip.getStatus());
+
+                assertNotNull(finalTrip.getCancelledAt());
+
+                assertEquals(
+                                1,
+                                outboxEventRepository.findAll().stream()
+                                                .filter(event -> event.getEventType()
+                                                                .equals("TRIP_CANCELLED"))
+                                                .count());
+        }
+
+        @Test
+        void cancellationAndTripStart_shouldAllowOnlyOneValidOutcome()
+                        throws Exception {
+
+                TripResponse created = createTrip();
+
+                UUID tripId = created.id();
+                UUID userId = riderIdentityRepository.findAll().get(0).getUserId();
+                UUID driverId = UUID.randomUUID();
+
+                Trip trip = tripRepository.findById(tripId).orElseThrow();
+                trip.setDriverId(driverId);
+                trip.setStatus(TripStatus.DRIVER_ARRIVED);
+                tripRepository.saveAndFlush(trip);
+
+                DriverTripStartedEvent startedEvent = new DriverTripStartedEvent(
+                                UUID.randomUUID(),
+                                tripId,
+                                driverId,
+                                Instant.now());
+
+                Throwable[] outcomes = runConcurrently(
+                                () -> tripService.cancelTrip(userId, tripId),
+                                () -> tripService.handleDriverTripStarted(startedEvent));
+
+                assertAllowedConcurrencyOutcome(outcomes[0]);
+                assertAllowedConcurrencyOutcome(outcomes[1]);
+
+                Trip finalTrip = tripRepository.findById(tripId).orElseThrow();
+
+                assertTrue(
+                                finalTrip.getStatus() == TripStatus.CANCELLED
+                                                || finalTrip.getStatus() == TripStatus.TRIP_STARTED,
+                                "Trip must be either cancelled or started, never in an inconsistent state");
+
+                if (finalTrip.getStatus() == TripStatus.CANCELLED) {
+                        assertNotNull(finalTrip.getCancelledAt());
+                        assertNull(finalTrip.getStartedAt());
+
+                        assertEquals(
+                                        1,
+                                        outboxEventRepository.findAll().stream()
+                                                        .filter(event -> event.getEventType()
+                                                                        .equals("TRIP_CANCELLED"))
+                                                        .count());
+                } else {
+                        assertNull(finalTrip.getCancelledAt());
+                        assertNotNull(finalTrip.getStartedAt());
+
+                        assertEquals(
+                                        0,
+                                        outboxEventRepository.findAll().stream()
+                                                        .filter(event -> event.getEventType()
+                                                                        .equals("TRIP_CANCELLED"))
+                                                        .count());
+                }
+        }
+
+        @Test
+        void cancellationAndTripCompletion_shouldPreserveCompletedState()
+                        throws Exception {
+
+                TripResponse created = createTrip();
+
+                UUID tripId = created.id();
+                UUID userId = riderIdentityRepository.findAll().get(0).getUserId();
+                UUID driverId = UUID.randomUUID();
+
+                Instant startedAt = Instant.now().minusSeconds(600);
+                Instant completedAt = Instant.now();
+
+                Trip trip = tripRepository.findById(tripId).orElseThrow();
+                trip.setDriverId(driverId);
+                trip.setStatus(TripStatus.TRIP_STARTED);
+                trip.setStartedAt(startedAt);
+                tripRepository.saveAndFlush(trip);
+
+                DriverTripCompletedEvent completedEvent = new DriverTripCompletedEvent(
+                                UUID.randomUUID(),
+                                tripId,
+                                driverId,
+                                completedAt);
+
+                Throwable[] outcomes = runConcurrently(
+                                () -> tripService.cancelTrip(userId, tripId),
+                                () -> tripService.handleDriverTripCompleted(completedEvent));
+
+                assertAllowedConcurrencyOutcome(outcomes[0]);
+                assertAllowedConcurrencyOutcome(outcomes[1]);
+
+                Trip finalTrip = tripRepository.findById(tripId).orElseThrow();
+
+                assertEquals(
+                                TripStatus.TRIP_COMPLETED,
+                                finalTrip.getStatus());
+
+                assertNull(finalTrip.getCancelledAt());
+                assertNotNull(finalTrip.getCompletedAt());
+
+                assertEquals(
+                                1,
+                                outboxEventRepository.findAll().stream()
+                                                .filter(event -> event.getEventType()
+                                                                .equals("TRIP_COMPLETED"))
+                                                .count());
+
+                assertEquals(
+                                0,
+                                outboxEventRepository.findAll().stream()
+                                                .filter(event -> event.getEventType()
+                                                                .equals("TRIP_CANCELLED"))
+                                                .count());
+        }
+
+        @Test
+        void simultaneousCancellationRequests_shouldCreateOnlyOneCancellationEvent()
+                        throws Exception {
+
+                TripResponse created = createTrip();
+
+                UUID tripId = created.id();
+                UUID userId = riderIdentityRepository.findAll().get(0).getUserId();
+
+                Throwable[] outcomes = runConcurrently(
+                                () -> tripService.cancelTrip(userId, tripId),
+                                () -> tripService.cancelTrip(userId, tripId));
+
+                assertNull(outcomes[0]);
+                assertNull(outcomes[1]);
+
+                Trip finalTrip = tripRepository.findById(tripId).orElseThrow();
+
+                assertEquals(TripStatus.CANCELLED, finalTrip.getStatus());
+                assertNotNull(finalTrip.getCancelledAt());
+
+                assertEquals(
+                                1,
+                                outboxEventRepository.findAll().stream()
+                                                .filter(event -> event.getEventType()
+                                                                .equals("TRIP_CANCELLED"))
+                                                .count());
+        }
+
+        private Throwable[] runConcurrently(
+                        Runnable firstAction,
+                        Runnable secondAction) throws Exception {
+
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
+
+                ExecutorService executor = Executors.newFixedThreadPool(2);
+
+                try {
+                        Future<Throwable> first = executor.submit(() -> {
+                                ready.countDown();
+
+                                try {
+                                        if (!start.await(10, TimeUnit.SECONDS)) {
+                                                throw new IllegalStateException(
+                                                                "Timed out waiting for concurrent start");
+                                        }
+
+                                        firstAction.run();
+                                        return null;
+
+                                } catch (Throwable exception) {
+                                        return exception;
+                                }
+                        });
+
+                        Future<Throwable> second = executor.submit(() -> {
+                                ready.countDown();
+
+                                try {
+                                        if (!start.await(10, TimeUnit.SECONDS)) {
+                                                throw new IllegalStateException(
+                                                                "Timed out waiting for concurrent start");
+                                        }
+
+                                        secondAction.run();
+                                        return null;
+
+                                } catch (Throwable exception) {
+                                        return exception;
+                                }
+                        });
+
+                        assertTrue(
+                                        ready.await(10, TimeUnit.SECONDS),
+                                        "Both operations must be ready before starting");
+
+                        start.countDown();
+
+                        return new Throwable[] {
+                                        first.get(20, TimeUnit.SECONDS),
+                                        second.get(20, TimeUnit.SECONDS)
+                        };
+
+                } finally {
+                        start.countDown();
+                        executor.shutdownNow();
+                }
+        }
+
+        private void assertAllowedConcurrencyOutcome(Throwable outcome) {
+
+                if (outcome == null) {
+                        return;
+                }
+
+                assertTrue(
+                                outcome instanceof OptimisticLockingFailureException
+                                                || outcome instanceof com.ridex.trip.exception.IllegalOperationException,
+                                "Unexpected concurrency exception: " + outcome);
+        }
+
 }

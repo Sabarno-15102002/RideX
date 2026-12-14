@@ -35,6 +35,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -422,6 +427,114 @@ class DriverReservationServicePostgresIntegrationTest {
                                 .containsExactlyInAnyOrder(
                                                 "DRIVER_RIDE_ACCEPTED",
                                                 "DRIVER_STATUS_CHANGED");
+        }
+
+        @Test
+        void acceptReservationAndCancellationRelease_concurrently_shouldLeaveReservationReleased()
+                        throws Exception {
+
+                Driver driver = saveAvailableDriver();
+                UUID tripId = UUID.randomUUID();
+
+                reservationService.reserveDriver(driver.getId(), tripId);
+
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
+
+                ExecutorService executor = Executors.newFixedThreadPool(2);
+
+                Throwable[] outcomes = new Throwable[2];
+
+                try {
+                        Future<Throwable> acceptance = executor.submit(() -> {
+                                ready.countDown();
+
+                                try {
+                                        if (!start.await(10, TimeUnit.SECONDS)) {
+                                                throw new IllegalStateException("Start timeout");
+                                        }
+
+                                        reservationService.acceptReservation(
+                                                        driver.getId(),
+                                                        tripId);
+
+                                        return null;
+
+                                } catch (Throwable exception) {
+                                        return exception;
+                                }
+                        });
+
+                        Future<Throwable> cancellationRelease = executor.submit(() -> {
+                                ready.countDown();
+
+                                try {
+                                        if (!start.await(10, TimeUnit.SECONDS)) {
+                                                throw new IllegalStateException("Start timeout");
+                                        }
+
+                                        reservationService.releaseReservationForTripCancellation(
+                                                        driver.getId(),
+                                                        tripId);
+
+                                        return null;
+
+                                } catch (Throwable exception) {
+                                        return exception;
+                                }
+                        });
+
+                        assertThat(ready.await(10, TimeUnit.SECONDS))
+                                        .as("Both operations should be ready")
+                                        .isTrue();
+
+                        start.countDown();
+
+                        outcomes[0] = acceptance.get(20, TimeUnit.SECONDS);
+                        outcomes[1] = cancellationRelease.get(20, TimeUnit.SECONDS);
+
+                } finally {
+                        start.countDown();
+                        executor.shutdownNow();
+                }
+
+                // Cancellation release must succeed.
+                assertThat(outcomes[1]).isNull();
+
+                // Acceptance either succeeds first or finds no ACTIVE reservation.
+                assertThat(outcomes[0] == null
+                                || outcomes[0] instanceof ResourceNotFoundException)
+                                .as("Unexpected acceptance outcome: " + outcomes[0])
+                                .isTrue();
+
+                DriverReservation finalReservation = reservationRepository.findByTripId(tripId).orElseThrow();
+
+                Driver finalDriver = driverRepository.findById(driver.getId()).orElseThrow();
+
+                assertThat(finalReservation.getStatus())
+                                .isEqualTo(ReservationStatus.RELEASED);
+
+                assertThat(finalDriver.getStatus())
+                                .isEqualTo(DriverStatus.AVAILABLE);
+
+                // If acceptance won first, its accepted event and the subsequent
+                // driver status change are both persisted.
+                // If cancellation won first, neither event is created.
+                var eventTypes = outboxEventRepository.findAll().stream()
+                                .map(OutboxEvent::getEventType)
+                                .toList();
+
+                assertThat(eventTypes.size()).isIn(0, 2);
+
+                if (eventTypes.size() == 2) {
+                        assertThat(eventTypes)
+                                        .containsExactlyInAnyOrder(
+                                                        "DRIVER_RIDE_ACCEPTED",
+                                                        "DRIVER_STATUS_CHANGED");
+                }
+
+                assertThat(eventTypes)
+                                .doesNotContain("DRIVER_RIDE_REJECTED");
         }
 
         private Driver saveAvailableDriver() {
