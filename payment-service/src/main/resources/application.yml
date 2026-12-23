@@ -63,8 +63,8 @@ jwt:
     expiration-ms: ${JWT_EXPIRATION_MS:900000}
 
 security:
-  internal-service:
-    token: ${INTERNAL_SERVICE_TOKEN}
+    internal-service:
+        token: ${INTERNAL_SERVICE_TOKEN}
 
 ridex:
     pricing:
@@ -73,7 +73,18 @@ ridex:
             connect: 2s
             read: 3s
     payment:
-        provider: mock
+        provider: ${PAYMENT_PROVIDER:mock}
+        razorpay:
+            key-id: ${RAZORPAY_KEY_ID:}
+            key-secret: ${RAZORPAY_KEY_SECRET:}
+            webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+            currency: ${RAZORPAY_CURRENCY:INR}
+            auto-capture: ${RAZORPAY_AUTO_CAPTURE:true}
+
+payment:
+    webhooks:
+        reconciliation:
+            fixed-delay-ms: 30000
 
 resilience4j:
     retry:
@@ -88,5 +99,5 @@ resilience4j:
                     - org.springframework.web.client.ResourceAccessException
 
 logging:
-  pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [correlationId=%X{correlationId}] %logger{36} - %msg%n"
+    pattern:
+        console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [correlationId=%X{correlationId}] %logger{36} - %msg%n"

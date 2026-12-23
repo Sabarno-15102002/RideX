@@ -103,6 +103,9 @@ class PaymentWebhookPostgresIntegrationTest {
         attempt.setIdempotencyKey("payment:" + payment.getId() + ":attempt:1");
         attempt.setProviderPaymentId("provider-postgres-1");
         attempt.setStatus(PaymentAttemptStatus.PROCESSING);
+        attempt.setAmount(payment.getAmount());
+        attempt.setCurrency(payment.getCurrency());
+        attempt.setPaymentMethod(payment.getPaymentMethod());
         attempt.setCreatedAt(Instant.now());
         attempt.setUpdatedAt(Instant.now());
         attemptRepository.saveAndFlush(attempt);
@@ -141,8 +144,12 @@ class PaymentWebhookPostgresIntegrationTest {
         attempt.setIdempotencyKey("payment:" + payment.getId() + ":attempt:1");
         attempt.setProviderPaymentId("provider-postgres-2");
         attempt.setStatus(PaymentAttemptStatus.PROCESSING);
+        attempt.setAmount(payment.getAmount());
+        attempt.setCurrency(payment.getCurrency());
+        attempt.setPaymentMethod(payment.getPaymentMethod());
         attempt.setCreatedAt(Instant.now());
         attempt.setUpdatedAt(Instant.now());
+
         attemptRepository.saveAndFlush(attempt);
 
         PaymentProviderWebhook webhook = new PaymentProviderWebhook(

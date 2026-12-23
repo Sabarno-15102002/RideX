@@ -40,4 +40,19 @@ class PaymentProviderFactoryTest {
 
         assertThrows(IllegalOperationException.class, factory::getProvider);
     }
+
+    @Test
+    void blankProviderThrows() {
+
+        PaymentProperties properties = new PaymentProperties();
+        properties.setProvider(" ");
+
+        PaymentProviderFactory factory = new PaymentProviderFactory(
+                properties,
+                new MockPaymentProvider());
+
+        assertThrows(
+                IllegalOperationException.class,
+                factory::getProvider);
+    }
 }

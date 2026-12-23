@@ -24,6 +24,7 @@ set -euo pipefail
 # ============================================================
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ADMIN_EMAIL="${ADMIN_EMAIL:-admin@ridex.local}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-SecurePassword123!}"
 
@@ -267,7 +268,17 @@ print_section "5. Uploading DRIVER DOCUMENTS"
 # Synthetic fixtures are for local E2E testing only. Override any path
 # with an environment variable to use your own test documents.
 TEST_DOCUMENT_DIR="$(mktemp -d)"
-trap 'rm -rf "$TEST_DOCUMENT_DIR"' EXIT
+CHECKOUT_BRIDGE_PID=""
+
+cleanup_test_files() {
+    if [[ -n "${CHECKOUT_BRIDGE_PID:-}" ]]; then
+        kill "$CHECKOUT_BRIDGE_PID" 2>/dev/null || true
+    fi
+
+    rm -rf "$TEST_DOCUMENT_DIR"
+}
+
+trap cleanup_test_files EXIT
 
 : "${DRIVING_LICENSE_FILE:=$TEST_DOCUMENT_DIR/driving-license.pdf}"
 : "${IDENTITY_PROOF_FILE:=$TEST_DOCUMENT_DIR/identity-proof.pdf}"
@@ -1116,86 +1127,461 @@ PAYMENT_STATUS="$(
 echo
 echo "Payment after initiation: ${PAYMENT_STATUS:-UNKNOWN}"
 
+# # ============================================================
+# # 28. Simulate successful MOCK PAYMENT WEBHOOK
+# # ============================================================
+
+# print_section "28. Sending MOCK PAYMENT SUCCESS webhook"
+
+# # The mock provider generates providerPaymentId as:
+# #   mock_<payment idempotency key>
+# # Prefer providerPaymentId returned by the initiate response. If the response
+# # instead exposes idempotencyKey, derive the mock provider ID from that.
+# # MOCK_PROVIDER_PAYMENT_ID can be supplied explicitly if the API response
+# # doesn't expose either value.
+# PAYMENT_IDEMPOTENCY_KEY="$(extract_json "$PAYMENT_INITIATE_BODY" idempotencyKey)"
+# PROVIDER_PAYMENT_ID="${MOCK_PROVIDER_PAYMENT_ID:-$(extract_json "$PAYMENT_INITIATE_BODY" providerPaymentId)}"
+
+# if [[ -z "$PROVIDER_PAYMENT_ID" && -n "$PAYMENT_IDEMPOTENCY_KEY" ]]; then
+#     PROVIDER_PAYMENT_ID="mock_${PAYMENT_IDEMPOTENCY_KEY}"
+# fi
+
+# if [[ -z "$PROVIDER_PAYMENT_ID" ]]; then
+#     echo "ERROR: Could not determine providerPaymentId for the mock webhook."
+#     echo "The payment initiation response must include providerPaymentId or idempotencyKey,"
+#     echo "or rerun with MOCK_PROVIDER_PAYMENT_ID=<actual-provider-payment-id>."
+#     echo "Initiation response:"
+#     echo "$PAYMENT_INITIATE_BODY"
+#     exit 1
+# fi
+
+# WEBHOOK_EVENT_ID="ridex-test-success-${TIMESTAMP}-$(date +%s)-${RANDOM}"
+# WEBHOOK_PAYLOAD="$(python3 - "$PROVIDER_PAYMENT_ID" "$PAYMENT_IDEMPOTENCY_KEY" "$WEBHOOK_EVENT_ID" <<'PY'
+# import json
+# import sys
+
+# print(json.dumps({
+#     "providerPaymentId": sys.argv[1],
+#     "idempotencyKey": sys.argv[2],
+#     "status": "SUCCESS",
+#     "eventId": sys.argv[3],
+#     "failureReason": None
+# }))
+# PY
+# )"
+
+# echo "Provider payment ID: $PROVIDER_PAYMENT_ID"
+# echo "Webhook event ID: $WEBHOOK_EVENT_ID"
+
+# echo "Sending mock SUCCESS webhook..."
+# PAYMENT_WEBHOOK_RESPONSE=$(
+#     curl -sS \
+#         -w '\n%{http_code}' \
+#         -X POST \
+#         "$BASE_URL/api/v1/payments/webhooks/mock" \
+#         -H "Content-Type: application/json" \
+#         -H "X-Payment-Signature: mock-valid-signature" \
+#         -d "$WEBHOOK_PAYLOAD"
+# )
+
+# PAYMENT_WEBHOOK_STATUS="$(echo "$PAYMENT_WEBHOOK_RESPONSE" | tail -n1)"
+# PAYMENT_WEBHOOK_BODY="$(echo "$PAYMENT_WEBHOOK_RESPONSE" | sed '$d')"
+
+# print_response "$PAYMENT_WEBHOOK_STATUS" "$PAYMENT_WEBHOOK_BODY"
+
+# if [[ "$PAYMENT_WEBHOOK_STATUS" != 2* ]]; then
+#     echo "ERROR: Mock payment SUCCESS webhook was rejected."
+#     echo "Check that the payment attempt is PROCESSING and providerPaymentId matches."
+#     exit 1
+# fi
+
+# echo "Mock payment SUCCESS webhook accepted."
+
+# # ============================================================
+# # 29. Wait for PAYMENT SUCCESS
+# # ============================================================
+
+# print_section "29. Waiting for PAYMENT SUCCESS"
+
+# PAYMENT_SUCCESS=false
+
+# for ((attempt=1; attempt<=30; attempt++)); do
+#     PAYMENT_GET_RESPONSE=$(
+#         curl -sS \
+#             -w '\n%{http_code}' \
+#             -X GET \
+#             "$BASE_URL/api/v1/payments/trips/$TRIP_ID" \
+#             -H "Authorization: Bearer $RIDER_TOKEN"
+#     )
+
+#     PAYMENT_GET_HTTP_STATUS="$(echo "$PAYMENT_GET_RESPONSE" | tail -n1)"
+#     PAYMENT_BODY="$(echo "$PAYMENT_GET_RESPONSE" | sed '$d')"
+
+#     if [[ "$PAYMENT_GET_HTTP_STATUS" == 2* ]]; then
+#         PAYMENT_STATUS="$(
+#             extract_json "$PAYMENT_BODY" status
+#         )"
+
+#         echo "Payment status: $PAYMENT_STATUS [$attempt/30]"
+
+#         if [[ "$PAYMENT_STATUS" == "SUCCESS" ]]; then
+#             PAYMENT_SUCCESS=true
+#             break
+#         fi
+
+#         if [[ "$PAYMENT_STATUS" == "FAILED" ]]; then
+#             echo "ERROR: Payment transitioned to FAILED."
+#             echo "$PAYMENT_BODY"
+#             exit 1
+#         fi
+#     else
+#         echo "Payment lookup returned HTTP $PAYMENT_GET_HTTP_STATUS [$attempt/30]"
+#     fi
+
+#     sleep 1
+# done
+
+# if [[ "$PAYMENT_SUCCESS" != true ]]; then
+#     echo
+#     echo "ERROR: Payment did not reach SUCCESS."
+#     echo
+#     echo "Current payment response:"
+#     echo "$PAYMENT_BODY"
+#     echo
+#     echo "If your MockPaymentProvider requires an explicit webhook,"
+#     echo "the webhook contract/signature implementation must be added"
+#     echo "to this script before the payment flow can be automated."
+#     exit 1
+# fi
+
+# echo
+# echo "Payment succeeded."
+
+
+# # ============================================================
+# # 30. Verify TRIP PAYMENT PROJECTION (WITH RETRIES)
+# # ============================================================
+
+# print_section "30. Verifying TRIP PAYMENT PROJECTION"
+
+# MAX_RETRIES=15
+# RETRY_INTERVAL=2
+# PROJECTION_VERIFIED=false
+
+# for ((attempt = 1; attempt <= MAX_RETRIES; attempt++)); do
+
+#     echo
+#     echo "Attempt $attempt/$MAX_RETRIES: Checking Trip payment projection..."
+
+#     TRIP_PAYMENT_RESPONSE=$(
+#         curl -sS \
+#             -w '\n%{http_code}' \
+#             -X GET \
+#             "$BASE_URL/api/v1/trips/$TRIP_ID/payment" \
+#             -H "Authorization: Bearer $RIDER_TOKEN"
+#     )
+
+#     TRIP_PAYMENT_HTTP_STATUS="$(echo "$TRIP_PAYMENT_RESPONSE" | tail -n1)"
+#     TRIP_PAYMENT_BODY="$(echo "$TRIP_PAYMENT_RESPONSE" | sed '$d')"
+
+#     print_response \
+#         "$TRIP_PAYMENT_HTTP_STATUS" \
+#         "$TRIP_PAYMENT_BODY"
+
+#     if [[ "$TRIP_PAYMENT_HTTP_STATUS" == 2* ]]; then
+
+#         TRIP_PAYMENT_ID="$(
+#             extract_json "$TRIP_PAYMENT_BODY" paymentId
+#         )"
+
+#         TRIP_PAYMENT_STATUS="$(
+#             extract_json "$TRIP_PAYMENT_BODY" status
+#         )"
+
+#         TRIP_PAYMENT_AMOUNT="$(
+#             extract_json "$TRIP_PAYMENT_BODY" amount
+#         )"
+
+#         # Verify that the projection refers to the expected payment.
+#         if [[ "$TRIP_PAYMENT_ID" != "$PAYMENT_ID" ]]; then
+#             echo "ERROR: Trip payment projection paymentId does not match Payment Service."
+#             echo "Payment Service: $PAYMENT_ID"
+#             echo "Trip projection: $TRIP_PAYMENT_ID"
+#             exit 1
+#         fi
+
+#         # SUCCESS may arrive asynchronously through Kafka.
+#         if [[ "$TRIP_PAYMENT_STATUS" == "SUCCESS" ]]; then
+#             PROJECTION_VERIFIED=true
+#             break
+#         fi
+
+#         echo "Projection status is '$TRIP_PAYMENT_STATUS'; waiting for SUCCESS..."
+
+#     else
+#         echo "Projection request returned HTTP $TRIP_PAYMENT_HTTP_STATUS; retrying..."
+#     fi
+
+#     if (( attempt < MAX_RETRIES )); then
+#         sleep "$RETRY_INTERVAL"
+#     fi
+# done
+
+# if [[ "$PROJECTION_VERIFIED" != true ]]; then
+#     echo "ERROR: Trip payment projection did not reach SUCCESS within $((MAX_RETRIES * RETRY_INTERVAL)) seconds."
+#     echo "Last HTTP status: $TRIP_PAYMENT_HTTP_STATUS"
+#     echo "Last projection status: ${TRIP_PAYMENT_STATUS:-UNKNOWN}"
+#     echo "Payment ID: $PAYMENT_ID"
+#     exit 1
+# fi
+
+# echo
+# echo "Trip payment projection verified."
+# echo "Payment ID : $TRIP_PAYMENT_ID"
+# echo "Amount     : $TRIP_PAYMENT_AMOUNT"
+# echo "Status     : $TRIP_PAYMENT_STATUS"
+
+# # ============================================================
+# # 31. FINAL TRIP VERIFICATION
+# # ============================================================
+
+# print_section "31. Final TRIP Verification"
+
+# FINAL_TRIP_RESPONSE=$(
+#     curl -sS \
+#         -w '\n%{http_code}' \
+#         -X GET \
+#         "$BASE_URL/api/v1/trips/$TRIP_ID" \
+#         -H "Authorization: Bearer $RIDER_TOKEN"
+# )
+
+# FINAL_TRIP_HTTP_STATUS="$(echo "$FINAL_TRIP_RESPONSE" | tail -n1)"
+# FINAL_TRIP_BODY="$(echo "$FINAL_TRIP_RESPONSE" | sed '$d')"
+
+# print_response \
+#     "$FINAL_TRIP_HTTP_STATUS" \
+#     "$FINAL_TRIP_BODY"
+
+# if [[ "$FINAL_TRIP_HTTP_STATUS" != 2* ]]; then
+#     echo "ERROR: Final trip lookup failed."
+#     exit 1
+# fi
+
+# FINAL_TRIP_STATUS="$(
+#     extract_json "$FINAL_TRIP_BODY" status
+# )"
+
+# FINAL_DRIVER_ID="$(
+#     extract_json "$FINAL_TRIP_BODY" driverId
+# )"
+
+# if [[ "$FINAL_TRIP_STATUS" != "TRIP_COMPLETED" ]]; then
+#     echo "ERROR: Final trip status is $FINAL_TRIP_STATUS."
+#     exit 1
+# fi
+
+# if [[ "$FINAL_DRIVER_ID" != "$DRIVER_ID" ]]; then
+#     echo "ERROR: Final trip driver does not match test driver."
+#     echo "Expected: $DRIVER_ID"
+#     echo "Actual  : $FINAL_DRIVER_ID"
+#     exit 1
+# fi
+
+# echo
+# echo "Final trip verification passed."
+
+
 # ============================================================
-# 28. Simulate successful MOCK PAYMENT WEBHOOK
+# 28. Open Razorpay Checkout
 # ============================================================
 
-print_section "28. Sending MOCK PAYMENT SUCCESS webhook"
+print_section "28. Opening RAZORPAY CHECKOUT"
 
-# The mock provider generates providerPaymentId as:
-#   mock_<payment idempotency key>
-# Prefer providerPaymentId returned by the initiate response. If the response
-# instead exposes idempotencyKey, derive the mock provider ID from that.
-# MOCK_PROVIDER_PAYMENT_ID can be supplied explicitly if the API response
-# doesn't expose either value.
-PAYMENT_IDEMPOTENCY_KEY="$(extract_json "$PAYMENT_INITIATE_BODY" idempotencyKey)"
-PROVIDER_PAYMENT_ID="${MOCK_PROVIDER_PAYMENT_ID:-$(extract_json "$PAYMENT_INITIATE_BODY" providerPaymentId)}"
+PAYMENT_ATTEMPT_ID="$(extract_json "$PAYMENT_INITIATE_BODY" attemptId)"
+PROVIDER_ORDER_ID="$(extract_json "$PAYMENT_INITIATE_BODY" providerOrderId)"
+RAZORPAY_KEY_ID="$(extract_json "$PAYMENT_INITIATE_BODY" keyId)"
+RAZORPAY_AMOUNT_PAISE="$(extract_json "$PAYMENT_INITIATE_BODY" amountPaise)"
+RAZORPAY_CURRENCY="$(extract_json "$PAYMENT_INITIATE_BODY" currency)"
+PAYMENT_PROVIDER="$(extract_json "$PAYMENT_INITIATE_BODY" provider)"
 
-if [[ -z "$PROVIDER_PAYMENT_ID" && -n "$PAYMENT_IDEMPOTENCY_KEY" ]]; then
-    PROVIDER_PAYMENT_ID="mock_${PAYMENT_IDEMPOTENCY_KEY}"
-fi
-
-if [[ -z "$PROVIDER_PAYMENT_ID" ]]; then
-    echo "ERROR: Could not determine providerPaymentId for the mock webhook."
-    echo "The payment initiation response must include providerPaymentId or idempotencyKey,"
-    echo "or rerun with MOCK_PROVIDER_PAYMENT_ID=<actual-provider-payment-id>."
-    echo "Initiation response:"
-    echo "$PAYMENT_INITIATE_BODY"
+if [[ "$PAYMENT_PROVIDER" != "razorpay" ]]; then
+    echo "ERROR: Expected Razorpay provider."
     exit 1
 fi
 
-WEBHOOK_EVENT_ID="ridex-test-success-${TIMESTAMP}-$(date +%s)-${RANDOM}"
-WEBHOOK_PAYLOAD="$(python3 - "$PROVIDER_PAYMENT_ID" "$PAYMENT_IDEMPOTENCY_KEY" "$WEBHOOK_EVENT_ID" <<'PY'
+for required_value in \
+    "$PAYMENT_ATTEMPT_ID" \
+    "$PROVIDER_ORDER_ID" \
+    "$RAZORPAY_KEY_ID" \
+    "$RAZORPAY_AMOUNT_PAISE" \
+    "$RAZORPAY_CURRENCY"; do
+
+    if [[ -z "$required_value" ]]; then
+        echo "ERROR: Missing Razorpay checkout field."
+        exit 1
+    fi
+done
+
+echo "Payment ID       : $PAYMENT_ID"
+echo "Attempt ID       : $PAYMENT_ATTEMPT_ID"
+echo "Razorpay Order ID: $PROVIDER_ORDER_ID"
+echo "Amount           : $RAZORPAY_AMOUNT_PAISE paise"
+echo "Currency         : $RAZORPAY_CURRENCY"
+
+CHECKOUT_RESULT_FILE="$TEST_DOCUMENT_DIR/razorpay-checkout-result.json"
+CHECKOUT_BRIDGE_LOG="$TEST_DOCUMENT_DIR/checkout-bridge.log"
+CHECKOUT_BRIDGE_PORT="${CHECKOUT_BRIDGE_PORT:-8765}"
+
+python3 "$SCRIPT_DIR/razorpay_checkout_bridge.py" \
+    --port "$CHECKOUT_BRIDGE_PORT" \
+    --result-file "$CHECKOUT_RESULT_FILE" \
+    >"$CHECKOUT_BRIDGE_LOG" 2>&1 &
+
+CHECKOUT_BRIDGE_PID=$!
+
+BRIDGE_READY=false
+
+for ((attempt=1; attempt<=20; attempt++)); do
+    if curl -fsS \
+        "http://127.0.0.1:$CHECKOUT_BRIDGE_PORT/health" \
+        >/dev/null 2>&1; then
+
+        BRIDGE_READY=true
+        break
+    fi
+
+    sleep 0.5
+done
+
+if [[ "$BRIDGE_READY" != true ]]; then
+    echo "ERROR: Checkout bridge did not start."
+    cat "$CHECKOUT_BRIDGE_LOG"
+    exit 1
+fi
+
+CHECKOUT_URL="http://127.0.0.1:${CHECKOUT_BRIDGE_PORT}/?keyId=${RAZORPAY_KEY_ID}&orderId=${PROVIDER_ORDER_ID}&amount=${RAZORPAY_AMOUNT_PAISE}&currency=${RAZORPAY_CURRENCY}"
+
+echo
+echo "Opening Razorpay Checkout in your browser..."
+
+if command -v open >/dev/null 2>&1; then
+    open "$CHECKOUT_URL" >/dev/null 2>&1 || true
+elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$CHECKOUT_URL" >/dev/null 2>&1 || true
+else
+    echo "Open this URL manually:"
+    echo "$CHECKOUT_URL"
+fi
+
+echo
+echo "Complete the Razorpay TEST payment in the browser."
+echo "Waiting for checkout response..."
+
+CHECKOUT_RECEIVED=false
+
+for ((attempt=1; attempt<=180; attempt++)); do
+    if [[ -s "$CHECKOUT_RESULT_FILE" ]]; then
+        CHECKOUT_RECEIVED=true
+        break
+    fi
+
+    sleep 1
+done
+
+if [[ "$CHECKOUT_RECEIVED" != true ]]; then
+    echo "ERROR: Timed out waiting for Razorpay Checkout."
+    exit 1
+fi
+
+CHECKOUT_RESULT="$(cat "$CHECKOUT_RESULT_FILE")"
+
+CHECKOUT_STATUS="$(extract_json "$CHECKOUT_RESULT" checkoutStatus)"
+
+if [[ "$CHECKOUT_STATUS" == "DISMISSED" ]]; then
+    echo "ERROR: Razorpay Checkout was dismissed."
+    exit 1
+fi
+
+PROVIDER_PAYMENT_ID="$(extract_json "$CHECKOUT_RESULT" razorpay_payment_id)"
+CHECKOUT_ORDER_ID="$(extract_json "$CHECKOUT_RESULT" razorpay_order_id)"
+RAZORPAY_SIGNATURE="$(extract_json "$CHECKOUT_RESULT" razorpay_signature)"
+
+if [[ -z "$PROVIDER_PAYMENT_ID" ||
+      -z "$CHECKOUT_ORDER_ID" ||
+      -z "$RAZORPAY_SIGNATURE" ]]; then
+
+    echo "ERROR: Incomplete Razorpay Checkout response."
+    cat "$CHECKOUT_RESULT_FILE"
+    exit 1
+fi
+
+if [[ "$CHECKOUT_ORDER_ID" != "$PROVIDER_ORDER_ID" ]]; then
+    echo "ERROR: Checkout order ID does not match RideX order."
+    exit 1
+fi
+
+echo
+echo "Razorpay Checkout response received."
+echo "Provider Payment ID: $PROVIDER_PAYMENT_ID"
+
+
+# ============================================================
+# 29. Verify Razorpay Checkout with RideX backend
+# ============================================================
+
+print_section "29. VERIFYING RAZORPAY CHECKOUT"
+
+VERIFY_BODY="$(python3 - \
+    "$PROVIDER_ORDER_ID" \
+    "$PROVIDER_PAYMENT_ID" \
+    "$RAZORPAY_SIGNATURE" <<'PY'
 import json
 import sys
 
 print(json.dumps({
-    "providerPaymentId": sys.argv[1],
-    "idempotencyKey": sys.argv[2],
-    "status": "SUCCESS",
-    "eventId": sys.argv[3],
-    "failureReason": None
+    "providerOrderId": sys.argv[1],
+    "providerPaymentId": sys.argv[2],
+    "signature": sys.argv[3]
 }))
 PY
 )"
 
-echo "Provider payment ID: $PROVIDER_PAYMENT_ID"
-echo "Webhook event ID: $WEBHOOK_EVENT_ID"
-
-echo "Sending mock SUCCESS webhook..."
-PAYMENT_WEBHOOK_RESPONSE=$(
+VERIFY_RESPONSE=$(
     curl -sS \
         -w '\n%{http_code}' \
         -X POST \
-        "$BASE_URL/api/v1/payments/webhooks/mock" \
+        "$BASE_URL/api/v1/payments/$PAYMENT_ID/attempts/$PAYMENT_ATTEMPT_ID/verify" \
+        -H "Authorization: Bearer $RIDER_TOKEN" \
         -H "Content-Type: application/json" \
-        -H "X-Payment-Signature: mock-valid-signature" \
-        -d "$WEBHOOK_PAYLOAD"
+        -d "$VERIFY_BODY"
 )
 
-PAYMENT_WEBHOOK_STATUS="$(echo "$PAYMENT_WEBHOOK_RESPONSE" | tail -n1)"
-PAYMENT_WEBHOOK_BODY="$(echo "$PAYMENT_WEBHOOK_RESPONSE" | sed '$d')"
+VERIFY_HTTP_STATUS="$(echo "$VERIFY_RESPONSE" | tail -n1)"
+VERIFY_BODY_RESPONSE="$(echo "$VERIFY_RESPONSE" | sed '$d')"
 
-print_response "$PAYMENT_WEBHOOK_STATUS" "$PAYMENT_WEBHOOK_BODY"
+print_response "$VERIFY_HTTP_STATUS" "$VERIFY_BODY_RESPONSE"
 
-if [[ "$PAYMENT_WEBHOOK_STATUS" != 2* ]]; then
-    echo "ERROR: Mock payment SUCCESS webhook was rejected."
-    echo "Check that the payment attempt is PROCESSING and providerPaymentId matches."
-    exit 1
+if [[ "$VERIFY_HTTP_STATUS" == 2* ]]; then
+    echo "Razorpay Checkout signature verification passed."
+else
+    echo "WARNING: Checkout verification returned HTTP $VERIFY_HTTP_STATUS."
+    echo "We will still check whether the independently verified webhook"
+    echo "has already finalized the payment."
 fi
 
-echo "Mock payment SUCCESS webhook accepted."
 
 # ============================================================
-# 29. Wait for PAYMENT SUCCESS
+# 30. Wait for PAYMENT SUCCESS through Razorpay webhook
 # ============================================================
 
-print_section "29. Waiting for PAYMENT SUCCESS"
+print_section "30. WAITING FOR PAYMENT SUCCESS"
 
 PAYMENT_SUCCESS=false
+PAYMENT_BODY=""
 
-for ((attempt=1; attempt<=30; attempt++)); do
-    PAYMENT_GET_RESPONSE=$(
+for ((attempt=1; attempt<=90; attempt++)); do
+
+    PAYMENT_RESPONSE=$(
         curl -sS \
             -w '\n%{http_code}' \
             -X GET \
@@ -1203,15 +1589,14 @@ for ((attempt=1; attempt<=30; attempt++)); do
             -H "Authorization: Bearer $RIDER_TOKEN"
     )
 
-    PAYMENT_GET_HTTP_STATUS="$(echo "$PAYMENT_GET_RESPONSE" | tail -n1)"
-    PAYMENT_BODY="$(echo "$PAYMENT_GET_RESPONSE" | sed '$d')"
+    PAYMENT_HTTP_STATUS="$(echo "$PAYMENT_RESPONSE" | tail -n1)"
+    PAYMENT_BODY="$(echo "$PAYMENT_RESPONSE" | sed '$d')"
 
-    if [[ "$PAYMENT_GET_HTTP_STATUS" == 2* ]]; then
-        PAYMENT_STATUS="$(
-            extract_json "$PAYMENT_BODY" status
-        )"
+    if [[ "$PAYMENT_HTTP_STATUS" == 2* ]]; then
 
-        echo "Payment status: $PAYMENT_STATUS [$attempt/30]"
+        PAYMENT_STATUS="$(extract_json "$PAYMENT_BODY" status)"
+
+        echo "Payment status: $PAYMENT_STATUS [$attempt/90]"
 
         if [[ "$PAYMENT_STATUS" == "SUCCESS" ]]; then
             PAYMENT_SUCCESS=true
@@ -1224,7 +1609,7 @@ for ((attempt=1; attempt<=30; attempt++)); do
             exit 1
         fi
     else
-        echo "Payment lookup returned HTTP $PAYMENT_GET_HTTP_STATUS [$attempt/30]"
+        echo "Payment lookup HTTP $PAYMENT_HTTP_STATUS [$attempt/90]"
     fi
 
     sleep 1
@@ -1233,34 +1618,38 @@ done
 if [[ "$PAYMENT_SUCCESS" != true ]]; then
     echo
     echo "ERROR: Payment did not reach SUCCESS."
-    echo
-    echo "Current payment response:"
+    echo "Last payment response:"
     echo "$PAYMENT_BODY"
     echo
-    echo "If your MockPaymentProvider requires an explicit webhook,"
-    echo "the webhook contract/signature implementation must be added"
-    echo "to this script before the payment flow can be automated."
+    echo "Check:"
+    echo "1. Razorpay webhook delivery logs."
+    echo "2. ngrok inspection at http://127.0.0.1:4040"
+    echo "3. Payment Service logs."
+    echo "4. RAZORPAY_WEBHOOK_SECRET configuration."
     exit 1
 fi
 
 echo
-echo "Payment succeeded."
+echo "Payment successfully captured and confirmed by RideX."
 
 
 # ============================================================
-# 30. Verify TRIP PAYMENT PROJECTION (WITH RETRIES)
+# 31. Verify TRIP PAYMENT PROJECTION
 # ============================================================
 
-print_section "30. Verifying TRIP PAYMENT PROJECTION"
+print_section "31. VERIFYING TRIP PAYMENT PROJECTION"
 
-MAX_RETRIES=15
+MAX_RETRIES=30
 RETRY_INTERVAL=2
 PROJECTION_VERIFIED=false
 
-for ((attempt = 1; attempt <= MAX_RETRIES; attempt++)); do
+TRIP_PAYMENT_HTTP_STATUS=""
+TRIP_PAYMENT_BODY=""
+TRIP_PAYMENT_ID=""
+TRIP_PAYMENT_STATUS=""
+TRIP_PAYMENT_AMOUNT=""
 
-    echo
-    echo "Attempt $attempt/$MAX_RETRIES: Checking Trip payment projection..."
+for ((attempt=1; attempt<=MAX_RETRIES; attempt++)); do
 
     TRIP_PAYMENT_RESPONSE=$(
         curl -sS \
@@ -1273,68 +1662,45 @@ for ((attempt = 1; attempt <= MAX_RETRIES; attempt++)); do
     TRIP_PAYMENT_HTTP_STATUS="$(echo "$TRIP_PAYMENT_RESPONSE" | tail -n1)"
     TRIP_PAYMENT_BODY="$(echo "$TRIP_PAYMENT_RESPONSE" | sed '$d')"
 
-    print_response \
-        "$TRIP_PAYMENT_HTTP_STATUS" \
-        "$TRIP_PAYMENT_BODY"
-
     if [[ "$TRIP_PAYMENT_HTTP_STATUS" == 2* ]]; then
 
-        TRIP_PAYMENT_ID="$(
-            extract_json "$TRIP_PAYMENT_BODY" paymentId
-        )"
+        TRIP_PAYMENT_ID="$(extract_json "$TRIP_PAYMENT_BODY" paymentId)"
+        TRIP_PAYMENT_STATUS="$(extract_json "$TRIP_PAYMENT_BODY" status)"
+        TRIP_PAYMENT_AMOUNT="$(extract_json "$TRIP_PAYMENT_BODY" amount)"
 
-        TRIP_PAYMENT_STATUS="$(
-            extract_json "$TRIP_PAYMENT_BODY" status
-        )"
+        echo "Projection status: $TRIP_PAYMENT_STATUS [$attempt/$MAX_RETRIES]"
 
-        TRIP_PAYMENT_AMOUNT="$(
-            extract_json "$TRIP_PAYMENT_BODY" amount
-        )"
-
-        # Verify that the projection refers to the expected payment.
         if [[ "$TRIP_PAYMENT_ID" != "$PAYMENT_ID" ]]; then
-            echo "ERROR: Trip payment projection paymentId does not match Payment Service."
-            echo "Payment Service: $PAYMENT_ID"
-            echo "Trip projection: $TRIP_PAYMENT_ID"
+            echo "ERROR: Payment ID in Trip projection does not match."
             exit 1
         fi
 
-        # SUCCESS may arrive asynchronously through Kafka.
         if [[ "$TRIP_PAYMENT_STATUS" == "SUCCESS" ]]; then
             PROJECTION_VERIFIED=true
             break
         fi
-
-        echo "Projection status is '$TRIP_PAYMENT_STATUS'; waiting for SUCCESS..."
-
     else
-        echo "Projection request returned HTTP $TRIP_PAYMENT_HTTP_STATUS; retrying..."
+        echo "Projection HTTP $TRIP_PAYMENT_HTTP_STATUS [$attempt/$MAX_RETRIES]"
     fi
 
-    if (( attempt < MAX_RETRIES )); then
-        sleep "$RETRY_INTERVAL"
-    fi
+    sleep "$RETRY_INTERVAL"
 done
 
 if [[ "$PROJECTION_VERIFIED" != true ]]; then
-    echo "ERROR: Trip payment projection did not reach SUCCESS within $((MAX_RETRIES * RETRY_INTERVAL)) seconds."
-    echo "Last HTTP status: $TRIP_PAYMENT_HTTP_STATUS"
-    echo "Last projection status: ${TRIP_PAYMENT_STATUS:-UNKNOWN}"
-    echo "Payment ID: $PAYMENT_ID"
+    echo "ERROR: Trip payment projection did not reach SUCCESS."
+    echo "$TRIP_PAYMENT_BODY"
     exit 1
 fi
 
 echo
 echo "Trip payment projection verified."
-echo "Payment ID : $TRIP_PAYMENT_ID"
-echo "Amount     : $TRIP_PAYMENT_AMOUNT"
-echo "Status     : $TRIP_PAYMENT_STATUS"
+
 
 # ============================================================
-# 31. FINAL TRIP VERIFICATION
+# 32. Final TRIP verification
 # ============================================================
 
-print_section "31. Final TRIP Verification"
+print_section "32. FINAL TRIP VERIFICATION"
 
 FINAL_TRIP_RESPONSE=$(
     curl -sS \
@@ -1347,22 +1713,15 @@ FINAL_TRIP_RESPONSE=$(
 FINAL_TRIP_HTTP_STATUS="$(echo "$FINAL_TRIP_RESPONSE" | tail -n1)"
 FINAL_TRIP_BODY="$(echo "$FINAL_TRIP_RESPONSE" | sed '$d')"
 
-print_response \
-    "$FINAL_TRIP_HTTP_STATUS" \
-    "$FINAL_TRIP_BODY"
+print_response "$FINAL_TRIP_HTTP_STATUS" "$FINAL_TRIP_BODY"
 
 if [[ "$FINAL_TRIP_HTTP_STATUS" != 2* ]]; then
     echo "ERROR: Final trip lookup failed."
     exit 1
 fi
 
-FINAL_TRIP_STATUS="$(
-    extract_json "$FINAL_TRIP_BODY" status
-)"
-
-FINAL_DRIVER_ID="$(
-    extract_json "$FINAL_TRIP_BODY" driverId
-)"
+FINAL_TRIP_STATUS="$(extract_json "$FINAL_TRIP_BODY" status)"
+FINAL_DRIVER_ID="$(extract_json "$FINAL_TRIP_BODY" driverId)"
 
 if [[ "$FINAL_TRIP_STATUS" != "TRIP_COMPLETED" ]]; then
     echo "ERROR: Final trip status is $FINAL_TRIP_STATUS."
@@ -1370,14 +1729,12 @@ if [[ "$FINAL_TRIP_STATUS" != "TRIP_COMPLETED" ]]; then
 fi
 
 if [[ "$FINAL_DRIVER_ID" != "$DRIVER_ID" ]]; then
-    echo "ERROR: Final trip driver does not match test driver."
-    echo "Expected: $DRIVER_ID"
-    echo "Actual  : $FINAL_DRIVER_ID"
+    echo "ERROR: Final trip driver does not match."
     exit 1
 fi
 
-echo
 echo "Final trip verification passed."
+
 
 # ============================================================
 # FINAL SUMMARY
@@ -1409,7 +1766,10 @@ echo "  Total       : $FARE_TOTAL"
 echo
 echo "Payment"
 echo "  Payment ID  : $PAYMENT_ID"
-echo "  Amount      : ${TRIP_PAYMENT_AMOUNT:-N/A}"
+echo "  Attempt ID  : $PAYMENT_ATTEMPT_ID"
+echo "  Order ID    : $PROVIDER_ORDER_ID"
+echo "  Provider ID : $PROVIDER_PAYMENT_ID"
+echo "  Amount      : $TRIP_PAYMENT_AMOUNT"
 echo "  Status      : $PAYMENT_STATUS"
 
 echo

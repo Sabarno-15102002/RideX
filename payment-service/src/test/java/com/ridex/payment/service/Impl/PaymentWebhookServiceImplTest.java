@@ -33,176 +33,448 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class PaymentWebhookServiceImplTest {
 
-    @Mock
-    PaymentProviderEventRepository providerEventRepository;
-    @Mock
-    PaymentRepository paymentRepository;
-    @Mock
-    PaymentAttemptRepository attemptRepository;
-    @Mock
-    OutboxEventService outboxEventService;
-    @Mock
-    PaymentMetrics paymentMetrics;
+        @Mock
+        PaymentProviderEventRepository providerEventRepository;
 
-    @InjectMocks
-    PaymentWebhookServiceImpl service;
+        @Mock
+        PaymentRepository paymentRepository;
 
-    UUID paymentId;
-    UUID tripId;
-    UUID riderId;
-    Payment payment;
-    PaymentAttempt attempt;
+        @Mock
+        PaymentAttemptRepository attemptRepository;
 
-    @BeforeEach
-    void setUp() {
-        paymentId = UUID.randomUUID();
-        tripId = UUID.randomUUID();
-        riderId = UUID.randomUUID();
+        @Mock
+        OutboxEventService outboxEventService;
 
-        payment = new Payment();
-        payment.setId(paymentId);
-        payment.setTripId(tripId);
-        payment.setRiderId(riderId);
-        payment.setAmount(new BigDecimal("100.00"));
-        payment.setCurrency("INR");
-        payment.setStatus(PaymentStatus.PENDING);
-        payment.setCreatedAt(Instant.now().minusSeconds(30));
-        payment.setUpdatedAt(Instant.now());
+        @Mock
+        PaymentMetrics paymentMetrics;
 
-        attempt = new PaymentAttempt();
-        attempt.setId(UUID.randomUUID());
-        attempt.setPaymentId(paymentId);
-        attempt.setAttemptNumber(1);
-        attempt.setIdempotencyKey("payment:" + paymentId + ":attempt:1");
-        attempt.setProviderPaymentId("provider-123");
-        attempt.setStatus(PaymentAttemptStatus.PROCESSING);
-        attempt.setCreatedAt(Instant.now());
-        attempt.setUpdatedAt(Instant.now());
-    }
+        @InjectMocks
+        PaymentWebhookServiceImpl service;
 
-    private PaymentProviderWebhook webhook(String eventId, String status) {
-        return new PaymentProviderWebhook(
-                "provider-123", "idem-123", status, eventId, "declined");
-    }
+        UUID paymentId;
+        UUID tripId;
+        UUID riderId;
 
-    private void arrange() {
-        when(providerEventRepository.existsById(any())).thenReturn(false);
-        when(attemptRepository.findByProviderPaymentIdForUpdate("provider-123"))
-                .thenReturn(Optional.of(attempt));
-        when(paymentRepository.findByIdForUpdate(paymentId))
-                .thenReturn(Optional.of(payment));
-        when(attemptRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(paymentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(providerEventRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-    }
+        Payment payment;
+        PaymentAttempt attempt;
 
-    @Test
-    void successfulWebhookUpdatesAttemptAndPaymentAndEmitsEvent() {
-        arrange();
+        @BeforeEach
+        void setUp() {
 
-        service.process(webhook("evt-success", "SUCCESS"));
+                paymentId = UUID.randomUUID();
+                tripId = UUID.randomUUID();
+                riderId = UUID.randomUUID();
 
-        assertEquals(PaymentAttemptStatus.SUCCESS, attempt.getStatus());
-        assertEquals(PaymentStatus.SUCCESS, payment.getStatus());
-        assertEquals("provider-123", payment.getProviderPaymentId());
+                payment = new Payment();
+                payment.setId(paymentId);
+                payment.setTripId(tripId);
+                payment.setRiderId(riderId);
+                payment.setAmount(new BigDecimal("100.00"));
+                payment.setCurrency("INR");
+                payment.setStatus(PaymentStatus.PENDING);
+                payment.setCreatedAt(Instant.now().minusSeconds(30));
+                payment.setUpdatedAt(Instant.now());
 
-        verify(attemptRepository).save(attempt);
-        verify(paymentRepository).save(payment);
-        verify(outboxEventService).savePaymentSucceededEvent(any());
-        verify(paymentMetrics).recordPaymentSucceeded();
-        verify(providerEventRepository).save(any(PaymentProviderEvent.class));
-    }
+                attempt = new PaymentAttempt();
+                attempt.setId(UUID.randomUUID());
+                attempt.setPaymentId(paymentId);
+                attempt.setAttemptNumber(1);
+                attempt.setIdempotencyKey(
+                                "payment:" + paymentId + ":attempt:1");
+                attempt.setProviderPaymentId("provider-123");
+                attempt.setProviderOrderId("order-123");
+                attempt.setAmount(new BigDecimal("100.00"));
+                attempt.setCurrency("INR");
+                attempt.setStatus(PaymentAttemptStatus.PROCESSING);
+                attempt.setCreatedAt(Instant.now());
+                attempt.setUpdatedAt(Instant.now());
+        }
 
-    @Test
-    void failedWebhookUpdatesAttemptAndPayment() {
-        arrange();
+        private PaymentProviderWebhook webhook(
+                        String eventId,
+                        String status) {
 
-        service.process(webhook("evt-failed", "FAILED"));
+                return new PaymentProviderWebhook(
+                                "provider-123",
+                                "idem-123",
+                                status,
+                                eventId,
+                                "declined");
+        }
 
-        assertEquals(PaymentAttemptStatus.FAILED, attempt.getStatus());
-        assertEquals(PaymentStatus.FAILED, payment.getStatus());
-        assertEquals("declined", attempt.getFailureReason());
+        private void arrange() {
 
-        verify(attemptRepository).save(attempt);
-        verify(paymentRepository).save(payment);
-        verifyNoInteractions(outboxEventService);
-    }
+                when(providerEventRepository.existsById(any()))
+                                .thenReturn(false);
 
-    @Test
-    void duplicateWebhookIsIgnored() {
-        when(providerEventRepository.existsById("evt-duplicate")).thenReturn(true);
+                when(attemptRepository.findByProviderPaymentIdForUpdate(
+                                "provider-123"))
+                                .thenReturn(Optional.of(attempt));
 
-        service.process(webhook("evt-duplicate", "SUCCESS"));
+                when(paymentRepository.findByIdForUpdate(paymentId))
+                                .thenReturn(Optional.of(payment));
+        }
 
-        verifyNoInteractions(attemptRepository, paymentRepository, outboxEventService);
-        verify(providerEventRepository, never()).save(any());
-    }
+        private void arrangeAttemptAndProviderEventSaves() {
 
-    @Test
-    void unknownProviderAttemptThrowsNotFound() {
-        when(providerEventRepository.existsById(any())).thenReturn(false);
-        when(attemptRepository.findByProviderPaymentIdForUpdate("provider-123"))
-                .thenReturn(Optional.empty());
+                when(attemptRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
 
-        assertThrows(org.apache.kafka.common.errors.ResourceNotFoundException.class,
-                () -> service.process(webhook("evt-unknown", "SUCCESS")));
+                when(providerEventRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+        }
 
-        verify(paymentRepository, never()).save(any());
-    }
+        private void arrangePaymentSave() {
 
-    @Test
-    void unsupportedProviderStatusThrows() {
-        when(providerEventRepository.existsById(any())).thenReturn(false);
-        when(attemptRepository.findByProviderPaymentIdForUpdate("provider-123"))
-                .thenReturn(Optional.of(attempt));
+                when(paymentRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+        }
 
-        assertThrows(IllegalOperationException.class,
-                () -> service.process(webhook("evt-pending", "PENDING")));
+        @Test
+        void successfulWebhookUpdatesAttemptAndPaymentAndEmitsEvent() {
 
-        verify(paymentRepository, never()).save(any());
-    }
+                arrange();
+                arrangeAttemptAndProviderEventSaves();
+                arrangePaymentSave();
 
-    @Test
-    void webhookCannotTransitionAlreadySuccessfulAttempt() {
-        attempt.setStatus(PaymentAttemptStatus.SUCCESS);
+                service.process(webhook("evt-success", "SUCCESS"));
 
-        when(providerEventRepository.existsById(any())).thenReturn(false);
-        when(attemptRepository.findByProviderPaymentIdForUpdate("provider-123"))
-                .thenReturn(Optional.of(attempt));
+                assertEquals(
+                                PaymentAttemptStatus.SUCCESS,
+                                attempt.getStatus());
 
-        assertThrows(InvalidPaymentStateException.class,
-                () -> service.process(webhook("evt-again", "FAILED")));
+                assertEquals(
+                                PaymentStatus.SUCCESS,
+                                payment.getStatus());
 
-        verify(paymentRepository, never()).save(any());
-    }
+                assertEquals(
+                                "provider-123",
+                                payment.getProviderPaymentId());
 
-    @Test
-    void webhookCannotTransitionAlreadyFailedPayment() {
-        payment.setStatus(PaymentStatus.FAILED);
+                verify(attemptRepository).save(attempt);
+                verify(paymentRepository).save(payment);
 
-        when(providerEventRepository.existsById("evt-conflict"))
-                .thenReturn(false);
-        when(attemptRepository.findByProviderPaymentIdForUpdate("provider-123"))
-                .thenReturn(Optional.of(attempt));
-        when(paymentRepository.findByIdForUpdate(paymentId))
-                .thenReturn(Optional.of(payment));
+                verify(outboxEventService)
+                                .savePaymentSucceededEvent(any());
 
-        assertThrows(InvalidPaymentStateException.class,
-                () -> service.process(webhook("evt-conflict", "SUCCESS")));
+                verify(paymentMetrics).recordPaymentSucceeded();
 
-        verify(paymentRepository, never()).save(any());
-        verify(providerEventRepository, never()).save(any());
-        verifyNoInteractions(outboxEventService);
-    }
+                verify(providerEventRepository)
+                                .save(any(PaymentProviderEvent.class));
+        }
 
-    @Test
-    void webhookCannotMapNonFinalAttemptState() {
-        // The service maps only SUCCESS and FAILED provider statuses.
-        when(providerEventRepository.existsById(any())).thenReturn(false);
-        when(attemptRepository.findByProviderPaymentIdForUpdate("provider-123"))
-                .thenReturn(Optional.of(attempt));
+        @Test
+        void failedWebhookUpdatesAttemptButKeepsParentPaymentPending() {
 
-        assertThrows(IllegalOperationException.class,
-                () -> service.process(webhook("evt-processing", "PROCESSING")));
-    }
+                arrange();
+                arrangeAttemptAndProviderEventSaves();
+
+                service.process(webhook("evt-failed", "FAILED"));
+
+                assertEquals(
+                                PaymentAttemptStatus.FAILED,
+                                attempt.getStatus());
+
+                assertEquals(
+                                PaymentStatus.PENDING,
+                                payment.getStatus());
+
+                assertEquals(
+                                "declined",
+                                attempt.getFailureReason());
+
+                verify(attemptRepository).save(attempt);
+
+                verify(paymentRepository, never()).save(payment);
+
+                verifyNoInteractions(outboxEventService);
+        }
+
+        @Test
+        void duplicateWebhookIsIgnored() {
+
+                when(providerEventRepository.existsById("evt-duplicate"))
+                                .thenReturn(true);
+
+                service.process(webhook("evt-duplicate", "SUCCESS"));
+
+                verifyNoInteractions(
+                                attemptRepository,
+                                paymentRepository,
+                                outboxEventService);
+
+                verify(providerEventRepository, never()).save(any());
+        }
+
+        @Test
+        void unknownProviderAttemptThrowsNotFound() {
+
+                when(providerEventRepository.existsById(any()))
+                                .thenReturn(false);
+
+                when(attemptRepository.findByProviderPaymentIdForUpdate(
+                                "provider-123"))
+                                .thenReturn(Optional.empty());
+
+                assertThrows(
+                                org.apache.kafka.common.errors.ResourceNotFoundException.class,
+                                () -> service.process(
+                                                webhook("evt-unknown", "SUCCESS")));
+
+                verify(paymentRepository, never()).save(any());
+        }
+
+        @Test
+        void unsupportedProviderStatusThrows() {
+
+                assertThrows(
+                                IllegalOperationException.class,
+                                () -> service.process(
+                                                webhook("evt-pending", "PENDING")));
+
+                verifyNoInteractions(attemptRepository, paymentRepository);
+        }
+
+        @Test
+        void delayedFailureCannotDowngradeSuccessfulAttemptOrPayment() {
+
+                attempt.setStatus(PaymentAttemptStatus.SUCCESS);
+                payment.setStatus(PaymentStatus.SUCCESS);
+
+                when(providerEventRepository.existsById(any()))
+                                .thenReturn(false);
+
+                when(attemptRepository.findByProviderPaymentIdForUpdate(
+                                "provider-123"))
+                                .thenReturn(Optional.of(attempt));
+
+                when(paymentRepository.findByIdForUpdate(paymentId))
+                                .thenReturn(Optional.of(payment));
+
+                when(providerEventRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+
+                service.process(webhook("evt-again", "FAILED"));
+
+                assertEquals(
+                                PaymentAttemptStatus.SUCCESS,
+                                attempt.getStatus());
+
+                assertEquals(
+                                PaymentStatus.SUCCESS,
+                                payment.getStatus());
+
+                verify(paymentRepository, never()).save(any());
+
+                verify(outboxEventService, never())
+                                .savePaymentSucceededEvent(any());
+        }
+
+        @Test
+        void successfulCaptureCanRecoverLegacyFailedParentPayment() {
+
+                payment.setStatus(PaymentStatus.FAILED);
+
+                when(providerEventRepository.existsById("evt-conflict"))
+                                .thenReturn(false);
+
+                when(attemptRepository.findByProviderPaymentIdForUpdate(
+                                "provider-123"))
+                                .thenReturn(Optional.of(attempt));
+
+                when(paymentRepository.findByIdForUpdate(paymentId))
+                                .thenReturn(Optional.of(payment));
+
+                when(attemptRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+
+                when(paymentRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+
+                when(providerEventRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+
+                service.process(webhook("evt-conflict", "SUCCESS"));
+
+                assertEquals(
+                                PaymentStatus.SUCCESS,
+                                payment.getStatus());
+
+                assertEquals(
+                                PaymentAttemptStatus.SUCCESS,
+                                attempt.getStatus());
+
+                verify(paymentRepository).save(payment);
+                verify(providerEventRepository).save(any());
+
+                verify(outboxEventService)
+                                .savePaymentSucceededEvent(any());
+        }
+
+        @Test
+        void webhookCannotMapNonFinalAttemptState() {
+
+                assertThrows(
+                                IllegalOperationException.class,
+                                () -> service.process(
+                                                webhook("evt-processing", "PROCESSING")));
+
+                verifyNoInteractions(attemptRepository, paymentRepository);
+        }
+
+        @Test
+        void lateCaptureAfterFailedAttemptTransitionsPaymentToSuccess() {
+
+                arrange();
+                arrangeAttemptAndProviderEventSaves();
+                arrangePaymentSave();
+
+                // First event: provider reports failure.
+                service.process(webhook("evt-failed-first", "FAILED"));
+
+                assertEquals(
+                                PaymentAttemptStatus.FAILED,
+                                attempt.getStatus());
+
+                assertEquals(
+                                PaymentStatus.PENDING,
+                                payment.getStatus());
+
+                verifyNoInteractions(outboxEventService);
+
+                // Second event: provider reports successful capture.
+                service.process(webhook("evt-late-capture", "SUCCESS"));
+
+                assertEquals(
+                                PaymentAttemptStatus.SUCCESS,
+                                attempt.getStatus());
+
+                assertEquals(
+                                PaymentStatus.SUCCESS,
+                                payment.getStatus());
+
+                verify(outboxEventService, times(1))
+                                .savePaymentSucceededEvent(any());
+
+                verify(paymentMetrics, times(1))
+                                .recordPaymentSucceeded();
+        }
+
+        @Test
+        void delayedFailureAfterSuccessDoesNotDowngradePayment() {
+
+                arrange();
+                when(providerEventRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+
+                service.process(webhook("evt-success-first", "SUCCESS"));
+
+                service.process(webhook("evt-delayed-failure", "FAILED"));
+
+                assertEquals(
+                                PaymentAttemptStatus.SUCCESS,
+                                attempt.getStatus());
+
+                assertEquals(
+                                PaymentStatus.SUCCESS,
+                                payment.getStatus());
+
+                verify(outboxEventService, times(1))
+                                .savePaymentSucceededEvent(any());
+
+                verify(paymentMetrics, times(1))
+                                .recordPaymentSucceeded();
+        }
+
+        @Test
+        void webhookCanResolveAttemptByOrderBeforeCheckoutVerificationAttachedPaymentId() {
+
+                attempt.setProviderPaymentId(null);
+                attempt.setProviderOrderId("order-123");
+
+                when(providerEventRepository.existsById(any()))
+                                .thenReturn(false);
+
+                when(attemptRepository.findByProviderPaymentIdForUpdate(
+                                "provider-123"))
+                                .thenReturn(Optional.empty());
+
+                when(attemptRepository.findByProviderOrderIdForUpdate(
+                                "order-123"))
+                                .thenReturn(Optional.of(attempt));
+
+                when(paymentRepository.findByIdForUpdate(paymentId))
+                                .thenReturn(Optional.of(payment));
+
+                when(attemptRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+
+                when(paymentRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+
+                when(providerEventRepository.save(any()))
+                                .thenAnswer(inv -> inv.getArgument(0));
+
+                service.process(new PaymentProviderWebhook(
+                                "provider-123",
+                                "idem-123",
+                                "SUCCESS",
+                                "evt-order-fallback",
+                                null,
+                                "order-123"));
+
+                assertEquals(
+                                "provider-123",
+                                attempt.getProviderPaymentId());
+
+                assertEquals(
+                                PaymentStatus.SUCCESS,
+                                payment.getStatus());
+        }
+
+        @Test
+        void rejectsWebhookAmountMismatch() {
+
+                arrange();
+
+                PaymentProviderWebhook mismatched = new PaymentProviderWebhook(
+                                "provider-123",
+                                "idem-123",
+                                "SUCCESS",
+                                "evt-amount-mismatch",
+                                null,
+                                "order-123",
+                                9999L,
+                                "INR");
+
+                assertThrows(
+                                InvalidPaymentStateException.class,
+                                () -> service.process(mismatched));
+
+                verify(paymentRepository, never()).save(any());
+                verify(providerEventRepository, never()).save(any());
+        }
+
+        @Test
+        void rejectsWebhookCurrencyMismatch() {
+
+                arrange();
+
+                PaymentProviderWebhook mismatched = new PaymentProviderWebhook(
+                                "provider-123",
+                                "idem-123",
+                                "SUCCESS",
+                                "evt-currency-mismatch",
+                                null,
+                                "order-123",
+                                10000L,
+                                "USD");
+
+                assertThrows(
+                                InvalidPaymentStateException.class,
+                                () -> service.process(mismatched));
+
+                verify(paymentRepository, never()).save(any());
+                verify(providerEventRepository, never()).save(any());
+        }
 }

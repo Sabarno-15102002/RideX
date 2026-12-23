@@ -2,7 +2,9 @@
 package com.ridex.payment.controller;
 
 import com.ridex.payment.config.JwtAuthenticationFilter;
+import com.ridex.payment.dto.PaymentRefundStatus;
 import com.ridex.payment.dto.PaymentStatus;
+import com.ridex.payment.dto.response.PaymentRefundResponse;
 import com.ridex.payment.dto.response.PaymentResponse;
 import com.ridex.payment.service.PaymentService;
 
@@ -55,12 +57,27 @@ class InternalPaymentControllerTest {
 
     @Test
     void refundsPayment() throws Exception {
+
         UUID id = UUID.randomUUID();
-        when(paymentService.refund(id)).thenReturn(response(id, PaymentStatus.REFUNDED));
+
+        PaymentRefundResponse response = new PaymentRefundResponse(
+                UUID.randomUUID(),
+                id,
+                "rfnd_test123",
+                new BigDecimal("100.00"),
+                "INR",
+                PaymentRefundStatus.PROCESSED,
+                PaymentStatus.REFUNDED,
+                Instant.now(),
+                Instant.now());
+
+        when(paymentService.refund(id)).thenReturn(response);
 
         mockMvc.perform(post("/api/v1/internal/payments/{id}/refund", id))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("REFUNDED"));
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("PROCESSED"))
+                .andExpect(jsonPath("$.paymentStatus").value("REFUNDED"))
+                .andExpect(jsonPath("$.providerRefundId").value("rfnd_test123"));
 
         verify(paymentService).refund(id);
     }

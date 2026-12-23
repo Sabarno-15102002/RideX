@@ -8,8 +8,13 @@ import com.ridex.payment.service.PaymentWebhookVerifier;
 public class MockPaymentWebhookVerifier implements PaymentWebhookVerifier {
 
     @Override
-    public boolean verify(String payload, String signature) {
+    public String provider() {
+        return "mock";
+    }
 
-        return "mock-valid-signature".equals(signature);
+    @Override
+    public boolean verify(byte[] rawPayload, String signature) {
+        return rawPayload != null
+                && "mock-valid-signature".equals(signature);
     }
 }

@@ -27,7 +27,8 @@ import lombok.RequiredArgsConstructor;
 
 @Service
 @RequiredArgsConstructor
-public class PaymentWebhookServiceImpl implements PaymentWebhookService {
+public class PaymentWebhookServiceImpl
+                implements PaymentWebhookService {
 
         private final PaymentProviderEventRepository paymentProviderEventRepository;
         private final PaymentRepository paymentRepository;
@@ -39,109 +40,96 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
         @Transactional
         public void process(PaymentProviderWebhook webhook) {
 
-                /*
-                 * 1. Webhook idempotency.
-                 *
-                 * If this exact provider event was already processed,
-                 * there is nothing more to do.
-                 */
+                if (webhook.eventId() == null || webhook.eventId().isBlank()) {
+                        throw new IllegalOperationException(
+                                        "Provider event ID is required");
+                }
+
+                // 1. Ignore an already processed provider event.
                 if (paymentProviderEventRepository.existsById(webhook.eventId())) {
                         return;
                 }
 
-                /*
-                 * 2. Lock the payment attempt.
-                 *
-                 * The providerPaymentId identifies the provider-side
-                 * payment attempt, not merely the business Payment.
-                 */
-                PaymentAttempt attempt = paymentAttemptRepository
-                                .findByProviderPaymentIdForUpdate(webhook.providerPaymentId())
-                                .orElseThrow(() -> new ResourceNotFoundException(
-                                                "Payment attempt not found for provider payment: "
-                                                                + webhook.providerPaymentId()));
+                // 2. Validate provider status before looking up the attempt.
+                PaymentAttemptStatus target = mapAttemptStatus(webhook.status());
 
-                /*
-                 * 3. Determine the target attempt status.
-                 */
-                PaymentAttemptStatus targetAttemptStatus = mapAttemptStatus(webhook.status());
+                // 3. Find and lock the matching attempt.
+                PaymentAttempt attempt = findAndLockAttempt(webhook);
 
-                /*
-                 * 4. Validate the attempt state transition.
-                 */
-                validateAttemptTransition(
-                                attempt.getStatus(),
-                                targetAttemptStatus);
-
-                /*
-                 * 5. Load and lock the parent Payment.
-                 *
-                 * This keeps Payment and PaymentAttempt consistent
-                 * if concurrent provider events arrive.
-                 */
+                // 4. Lock its parent payment.
                 Payment payment = paymentRepository
                                 .findByIdForUpdate(attempt.getPaymentId())
                                 .orElseThrow(() -> new ResourceNotFoundException(
-                                                "Payment not found: "
-                                                                + attempt.getPaymentId()));
+                                                "Payment not found: " + attempt.getPaymentId()));
 
-                /*
-                 * 6. Determine the corresponding Payment status.
-                 */
-                PaymentStatus targetPaymentStatus = mapPaymentStatus(targetAttemptStatus);
+                // 5. Validate provider IDs, amount and currency.
+                validateAssociation(attempt, webhook);
 
-                /*
-                 * 7. Validate the parent Payment transition.
-                 */
-                validatePaymentTransition(
-                                payment.getStatus(),
-                                targetPaymentStatus);
+                if (attempt.getProviderPaymentId() == null) {
+                        attempt.setProviderPaymentId(webhook.providerPaymentId());
+                }
 
                 Instant now = Instant.now();
 
-                /*
-                 * 8. Update PaymentAttempt.
-                 */
-                attempt.setStatus(targetAttemptStatus);
+                boolean applyAttemptTransition = shouldApplyAttemptTransition(attempt.getStatus(), target);
 
-                if (targetAttemptStatus == PaymentAttemptStatus.FAILED) {
-                        attempt.setFailureReason(webhook.failureReason());
+                boolean paymentWasSuccessful = payment.getStatus() == PaymentStatus.SUCCESS;
+
+                // 5. Update the attempt.
+                if (applyAttemptTransition) {
+
+                        attempt.setStatus(target);
+
+                        if (target == PaymentAttemptStatus.FAILED) {
+                                attempt.setFailureReason(webhook.failureReason());
+                        } else {
+                                attempt.setFailureReason(null);
+                        }
+
+                        attempt.setUpdatedAt(now);
+
+                        paymentAttemptRepository.save(attempt);
                 }
 
-                attempt.setUpdatedAt(now);
+                // 6. A failed attempt does not permanently fail the parent payment.
+                if (target == PaymentAttemptStatus.SUCCESS && !paymentWasSuccessful) {
 
-                paymentAttemptRepository.save(attempt);
+                        if (payment.getStatus() == PaymentStatus.REFUNDED) {
+                                throw new InvalidPaymentStateException(
+                                                "A refunded payment cannot transition back to success");
+                        }
 
-                /*
-                 * 9. Update parent Payment.
-                 */
-                payment.setStatus(targetPaymentStatus);
-                payment.setUpdatedAt(now);
-                payment.setProviderPaymentId(webhook.providerPaymentId());
-                
-                paymentRepository.save(payment);
-                
-                if(payment.getStatus() == PaymentStatus.SUCCESS) {
+                        payment.setStatus(PaymentStatus.SUCCESS);
+                        payment.setProviderPaymentId(webhook.providerPaymentId());
+                        payment.setUpdatedAt(now);
+
+                        paymentRepository.save(payment);
+
+                        // 7. Publish the domain event through the transactional outbox.
                         PaymentSucceededEvent event = new PaymentSucceededEvent(
                                         UUID.randomUUID(),
-                                payment.getId(),
-                                payment.getTripId(),
-                                payment.getRiderId(),
-                                payment.getAmount(),
-                                payment.getCurrency(),
-                                Instant.now()
-                        );
+                                        payment.getId(),
+                                        payment.getTripId(),
+                                        payment.getRiderId(),
+                                        payment.getAmount(),
+                                        payment.getCurrency(),
+                                        now);
+
                         paymentMetrics.recordPaymentSucceeded();
-                        paymentMetrics.recordPaymentProcessingDuration(Instant.now().toEpochMilli() - payment.getCreatedAt().toEpochMilli());
+
+                        if (payment.getCreatedAt() != null) {
+                                paymentMetrics.recordPaymentProcessingDuration(
+                                                now.toEpochMilli()
+                                                                - payment.getCreatedAt().toEpochMilli());
+                        }
+
                         outboxEventService.savePaymentSucceededEvent(event);
                 }
 
-                /*
-                 * 10. Record provider event.
-                 *
-                 * This is committed in the same DB transaction as the
-                 * Payment and PaymentAttempt changes.
-                 */
+                // A repeated success event must not publish another success event.
+                // A delayed failure event must not downgrade a successful payment.
+
+                // 8. Record the provider event in the same DB transaction.
                 PaymentProviderEvent providerEvent = new PaymentProviderEvent(
                                 webhook.eventId(),
                                 webhook.providerPaymentId(),
@@ -153,89 +141,115 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
                 paymentProviderEventRepository.save(providerEvent);
         }
 
-        private PaymentAttemptStatus mapAttemptStatus(
-                        String providerStatus) {
+        private PaymentAttempt findAndLockAttempt(
+                        PaymentProviderWebhook webhook) {
+
+                PaymentAttempt attempt = null;
+
+                if (webhook.providerPaymentId() != null
+                                && !webhook.providerPaymentId().isBlank()) {
+
+                        attempt = paymentAttemptRepository
+                                        .findByProviderPaymentIdForUpdate(
+                                                        webhook.providerPaymentId())
+                                        .orElse(null);
+                }
+
+                if (attempt == null
+                                && webhook.providerOrderId() != null
+                                && !webhook.providerOrderId().isBlank()) {
+
+                        attempt = paymentAttemptRepository
+                                        .findByProviderOrderIdForUpdate(
+                                                        webhook.providerOrderId())
+                                        .orElse(null);
+                }
+
+                if (attempt == null) {
+                        throw new ResourceNotFoundException(
+                                        "Payment attempt not found for provider payment/order: "
+                                                        + webhook.providerPaymentId()
+                                                        + "/"
+                                                        + webhook.providerOrderId());
+                }
+
+                return attempt;
+        }
+
+        private void validateAssociation(
+                        PaymentAttempt attempt,
+                        PaymentProviderWebhook webhook) {
+
+                if (webhook.providerOrderId() != null
+                                && !webhook.providerOrderId().equals(
+                                                attempt.getProviderOrderId())) {
+
+                        throw new InvalidPaymentStateException(
+                                        "Webhook order ID does not match payment attempt");
+                }
+
+                if (attempt.getProviderPaymentId() != null
+                                && !attempt.getProviderPaymentId().equals(
+                                                webhook.providerPaymentId())) {
+
+                        throw new InvalidPaymentStateException(
+                                        "Webhook payment ID does not match payment attempt");
+                }
+
+                if (webhook.amountPaise() != null) {
+
+                        long expectedAmountPaise = attempt.getAmount()
+                                        .movePointRight(2)
+                                        .longValueExact();
+
+                        if (webhook.amountPaise() != expectedAmountPaise) {
+                                throw new InvalidPaymentStateException(
+                                                "Webhook amount does not match payment attempt");
+                        }
+                }
+
+                if (webhook.currency() != null
+                                && !webhook.currency().equalsIgnoreCase(
+                                                attempt.getCurrency())) {
+
+                        throw new InvalidPaymentStateException(
+                                        "Webhook currency does not match payment attempt");
+                }
+        }
+
+        private PaymentAttemptStatus mapAttemptStatus(String providerStatus) {
+
+                if (providerStatus == null) {
+                        throw new IllegalOperationException(
+                                        "Provider status is required");
+                }
 
                 return switch (providerStatus.toUpperCase()) {
-
-                        case "SUCCESS" ->
-                                PaymentAttemptStatus.SUCCESS;
-
-                        case "FAILED" ->
-                                PaymentAttemptStatus.FAILED;
-
-                        default ->
-                                throw new IllegalOperationException(
-                                                "Unsupported provider status: "
-                                                                + providerStatus);
+                        case "SUCCESS" -> PaymentAttemptStatus.SUCCESS;
+                        case "FAILED" -> PaymentAttemptStatus.FAILED;
+                        default -> throw new IllegalOperationException(
+                                        "Unsupported provider status: " + providerStatus);
                 };
         }
 
-        private PaymentStatus mapPaymentStatus(
-                        PaymentAttemptStatus attemptStatus) {
-
-                return switch (attemptStatus) {
-
-                        case SUCCESS ->
-                                PaymentStatus.SUCCESS;
-
-                        case FAILED ->
-                                PaymentStatus.FAILED;
-
-                        case CREATED, PROCESSING ->
-                                throw new IllegalOperationException(
-                                                "Cannot map attempt status "
-                                                                + attemptStatus
-                                                                + " to final payment status");
-                };
-        }
-
-        private void validateAttemptTransition(
+        private boolean shouldApplyAttemptTransition(
                         PaymentAttemptStatus current,
                         PaymentAttemptStatus target) {
 
-                boolean valid = switch (current) {
+                return switch (current) {
 
                         case CREATED ->
-                                target == PaymentAttemptStatus.PROCESSING;
-
-                        case PROCESSING ->
-                                target == PaymentAttemptStatus.SUCCESS
+                                target == PaymentAttemptStatus.PROCESSING
+                                                || target == PaymentAttemptStatus.SUCCESS
                                                 || target == PaymentAttemptStatus.FAILED;
 
-                        case SUCCESS, FAILED ->
-                                false;
+                        case PROCESSING -> true;
+
+                        // A late capture can recover a failed attempt.
+                        case FAILED -> target == PaymentAttemptStatus.SUCCESS;
+
+                        // A successful attempt cannot be downgraded.
+                        case SUCCESS -> false;
                 };
-
-                if (!valid) {
-                        throw new InvalidPaymentStateException(
-                                        "Invalid payment attempt transition: "
-                                                        + current
-                                                        + " -> "
-                                                        + target);
-                }
-        }
-
-        private void validatePaymentTransition(
-                        PaymentStatus current,
-                        PaymentStatus target) {
-
-                boolean valid = switch (current) {
-
-                        case PENDING ->
-                                target == PaymentStatus.SUCCESS
-                                                || target == PaymentStatus.FAILED;
-
-                        case SUCCESS, FAILED, REFUNDED ->
-                                false;
-                };
-
-                if (!valid) {
-                        throw new InvalidPaymentStateException(
-                                        "Invalid payment transition: "
-                                                        + current
-                                                        + " -> "
-                                                        + target);
-                }
         }
 }

@@ -1,5 +1,6 @@
 package com.ridex.payment.controller;
 
+import com.ridex.payment.dto.response.PaymentRefundResponse;
 import com.ridex.payment.dto.response.PaymentResponse;
 import com.ridex.payment.service.PaymentService;
 import lombok.RequiredArgsConstructor;
@@ -20,16 +21,14 @@ public class InternalPaymentController {
             @PathVariable UUID paymentId) {
 
         return ResponseEntity.ok(
-                paymentService.processPayment(paymentId)
-        );
+                paymentService.processPayment(paymentId));
     }
 
     @PostMapping("/{paymentId}/refund")
-    public ResponseEntity<PaymentResponse> refund(
+    public ResponseEntity<PaymentRefundResponse> refund(
             @PathVariable UUID paymentId) {
 
-        return ResponseEntity.ok(
-                paymentService.refund(paymentId)
-        );
+        return ResponseEntity.accepted()
+                .body(paymentService.refund(paymentId));
     }
 }
