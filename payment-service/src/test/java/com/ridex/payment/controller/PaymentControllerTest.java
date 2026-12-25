@@ -1,6 +1,7 @@
 package com.ridex.payment.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ridex.payment.config.PaymentMetrics;
 import com.ridex.payment.config.PaymentProperties;
 import com.ridex.payment.dto.PaymentAttemptStatus;
 import com.ridex.payment.dto.PaymentMethod;
@@ -77,6 +78,9 @@ class PaymentControllerTest {
 
         @MockitoBean
         PaymentRefundWebhookService paymentRefundWebhookService;
+
+        @MockitoBean
+        PaymentMetrics paymentMetrics;
 
         @Test
         void getsPaymentForTrip() throws Exception {
@@ -224,6 +228,10 @@ class PaymentControllerTest {
                                 .andExpect(status().isUnauthorized());
 
                 verifyNoInteractions(paymentWebhookService);
+
+                verify(paymentMetrics).recordWebhookReceived("mock");
+
+                verify(paymentMetrics).recordWebhookRejected("invalid_signature");
         }
 
         @Test

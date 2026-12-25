@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ridex.payment.config.PaymentMetrics;
 import com.ridex.payment.dto.PaymentProviderRefundWebhook;
 import com.ridex.payment.dto.UnmatchedWebhookStatus;
 import com.ridex.payment.entity.UnmatchedProviderWebhook;
@@ -21,6 +22,7 @@ import lombok.RequiredArgsConstructor;
 public class UnmatchedWebhookQuarantineService {
 
     private final UnmatchedProviderWebhookRepository repository;
+    private final PaymentMetrics paymentMetrics;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void quarantine(
@@ -31,7 +33,7 @@ public class UnmatchedWebhookQuarantineService {
 
         Instant now = Instant.now();
 
-        repository.insertIfAbsent(
+        int inserted = repository.insertIfAbsent(
                 UUID.randomUUID(),
                 provider,
                 webhook.eventId(),
@@ -44,6 +46,12 @@ public class UnmatchedWebhookQuarantineService {
                 truncate(reason, 1000),
                 rawPayload,
                 now);
+
+        if (inserted == 1) {
+            paymentMetrics.recordQuarantineCreated();
+        } else {
+            paymentMetrics.recordQuarantineDuplicate();
+        }
     }
 
     @Transactional
@@ -89,6 +97,8 @@ public class UnmatchedWebhookQuarantineService {
         webhook.setResolvedAt(Instant.now());
         webhook.setUpdatedAt(Instant.now());
         webhook.setNextAttemptAt(null);
+
+        paymentMetrics.recordQuarantineResolved();
     }
 
     @Transactional
@@ -106,6 +116,8 @@ public class UnmatchedWebhookQuarantineService {
 
             webhook.setStatus(UnmatchedWebhookStatus.EXHAUSTED);
             webhook.setNextAttemptAt(null);
+
+            paymentMetrics.recordQuarantineExhausted();
 
         } else {
 

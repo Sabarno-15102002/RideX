@@ -161,6 +161,8 @@ class PaymentWebhookServiceImplTest {
 
                 verify(providerEventRepository)
                                 .save(any(PaymentProviderEvent.class));
+
+                verify(paymentMetrics).recordWebhookProcessed("payment");
         }
 
         @Test
@@ -204,6 +206,8 @@ class PaymentWebhookServiceImplTest {
                                 outboxEventService);
 
                 verify(providerEventRepository, never()).save(any());
+
+                verify(paymentMetrics).recordWebhookDuplicate("payment");
         }
 
         @Test

@@ -15,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.ridex.payment.config.PaymentMetrics;
 import com.ridex.payment.dto.PaymentProviderRefundWebhook;
 import com.ridex.payment.dto.UnmatchedWebhookStatus;
 import com.ridex.payment.entity.UnmatchedProviderWebhook;
@@ -23,145 +24,206 @@ import com.ridex.payment.repository.UnmatchedProviderWebhookRepository;
 @ExtendWith(MockitoExtension.class)
 class UnmatchedWebhookQuarantineServiceTest {
 
-    @Mock
-    private UnmatchedProviderWebhookRepository repository;
+        @Mock
+        private UnmatchedProviderWebhookRepository repository;
 
-    private UnmatchedWebhookQuarantineService service;
+        @Mock
+        private PaymentMetrics paymentMetrics;
 
-    @BeforeEach
-    void setUp() {
-        service = new UnmatchedWebhookQuarantineService(repository);
-    }
+        private UnmatchedWebhookQuarantineService service;
 
-    @Test
-    void quarantinesWebhookUsingAtomicInsert() {
+        @BeforeEach
+        void setUp() {
+                service = new UnmatchedWebhookQuarantineService(repository, paymentMetrics);
+        }
 
-        PaymentProviderRefundWebhook webhook = new PaymentProviderRefundWebhook(
-                "rfnd_123",
-                "pay_unknown",
-                "PROCESSED",
-                "evt-1",
-                12550L,
-                "INR",
-                null);
+        @Test
+        void quarantinesWebhookUsingAtomicInsert() {
 
-        when(repository.insertIfAbsent(
-                any(),
-                eq("razorpay"),
-                eq("evt-1"),
-                eq("refund.processed"),
-                eq("pay_unknown"),
-                eq("rfnd_123"),
-                eq("PROCESSED"),
-                eq(12550L),
-                eq("INR"),
-                eq("Refund not found"),
-                eq("{\"event\":\"refund.processed\"}"),
-                any(Instant.class)))
-                .thenReturn(1);
+                PaymentProviderRefundWebhook webhook = new PaymentProviderRefundWebhook(
+                                "rfnd_123",
+                                "pay_unknown",
+                                "PROCESSED",
+                                "evt-1",
+                                12550L,
+                                "INR",
+                                null);
 
-        service.quarantine(
-                "razorpay",
-                webhook,
-                "{\"event\":\"refund.processed\"}",
-                "Refund not found");
+                when(repository.insertIfAbsent(
+                                any(),
+                                eq("razorpay"),
+                                eq("evt-1"),
+                                eq("refund.processed"),
+                                eq("pay_unknown"),
+                                eq("rfnd_123"),
+                                eq("PROCESSED"),
+                                eq(12550L),
+                                eq("INR"),
+                                eq("Refund not found"),
+                                eq("{\"event\":\"refund.processed\"}"),
+                                any(Instant.class)))
+                                .thenReturn(1);
 
-        verify(repository).insertIfAbsent(
-                any(),
-                eq("razorpay"),
-                eq("evt-1"),
-                eq("refund.processed"),
-                eq("pay_unknown"),
-                eq("rfnd_123"),
-                eq("PROCESSED"),
-                eq(12550L),
-                eq("INR"),
-                eq("Refund not found"),
-                eq("{\"event\":\"refund.processed\"}"),
-                any(Instant.class));
-    }
+                service.quarantine(
+                                "razorpay",
+                                webhook,
+                                "{\"event\":\"refund.processed\"}",
+                                "Refund not found");
 
-    @Test
-    void claimsDueRecordsAndIncrementsRetryCount() {
+                verify(repository).insertIfAbsent(
+                                any(),
+                                eq("razorpay"),
+                                eq("evt-1"),
+                                eq("refund.processed"),
+                                eq("pay_unknown"),
+                                eq("rfnd_123"),
+                                eq("PROCESSED"),
+                                eq(12550L),
+                                eq("INR"),
+                                eq("Refund not found"),
+                                eq("{\"event\":\"refund.processed\"}"),
+                                any(Instant.class));
 
-        UUID id = UUID.randomUUID();
+                verify(paymentMetrics).recordQuarantineCreated();
+        }
 
-        UnmatchedProviderWebhook webhook = new UnmatchedProviderWebhook();
-        webhook.setId(id);
-        webhook.setRetryCount(0);
-        webhook.setStatus(UnmatchedWebhookStatus.PENDING);
+        @Test
+        void doesNotCreateDuplicateQuarantineRecord() {
 
-        when(repository.findDueForUpdate(any(Instant.class)))
-                .thenReturn(List.of(webhook));
+                PaymentProviderRefundWebhook webhook = new PaymentProviderRefundWebhook(
+                                "rfnd_123",
+                                "pay_unknown",
+                                "PROCESSED",
+                                "evt-1",
+                                12550L,
+                                "INR",
+                                null);
 
-        List<UUID> claimed = service.claimDue();
+                when(repository.insertIfAbsent(
+                                any(),
+                                eq("razorpay"),
+                                eq("evt-1"),
+                                eq("refund.processed"),
+                                eq("pay_unknown"),
+                                eq("rfnd_123"),
+                                eq("PROCESSED"),
+                                eq(12550L),
+                                eq("INR"),
+                                eq("Refund not found"),
+                                eq("{\"event\":\"refund.processed\"}"),
+                                any(Instant.class)))
+                                .thenReturn(0);
 
-        assertEquals(List.of(id), claimed);
-        assertEquals(1, webhook.getRetryCount());
-        assertEquals(UnmatchedWebhookStatus.RETRYING, webhook.getStatus());
-        assertNotNull(webhook.getLastAttemptAt());
-        assertNotNull(webhook.getNextAttemptAt());
+                service.quarantine(
+                                "razorpay",
+                                webhook,
+                                "{\"event\":\"refund.processed\"}",
+                                "Refund not found");
 
-        verify(repository).saveAll(List.of(webhook));
-    }
+                verify(repository).insertIfAbsent(
+                                any(),
+                                eq("razorpay"),
+                                eq("evt-1"),
+                                eq("refund.processed"),
+                                eq("pay_unknown"),
+                                eq("rfnd_123"),
+                                eq("PROCESSED"),
+                                eq(12550L),
+                                eq("INR"),
+                                eq("Refund not found"),
+                                eq("{\"event\":\"refund.processed\"}"),
+                                any(Instant.class));
 
-    @Test
-    void marksWebhookResolved() {
+                verify(paymentMetrics).recordQuarantineDuplicate();
 
-        UUID id = UUID.randomUUID();
+                verify(paymentMetrics, never()).recordQuarantineCreated();
+        }
 
-        UnmatchedProviderWebhook webhook = new UnmatchedProviderWebhook();
-        webhook.setId(id);
-        webhook.setStatus(UnmatchedWebhookStatus.RETRYING);
+        @Test
+        void claimsDueRecordsAndIncrementsRetryCount() {
 
-        when(repository.findByIdForUpdate(id))
-                .thenReturn(Optional.of(webhook));
+                UUID id = UUID.randomUUID();
 
-        service.markResolved(id);
+                UnmatchedProviderWebhook webhook = new UnmatchedProviderWebhook();
+                webhook.setId(id);
+                webhook.setRetryCount(0);
+                webhook.setStatus(UnmatchedWebhookStatus.PENDING);
 
-        assertEquals(UnmatchedWebhookStatus.RESOLVED, webhook.getStatus());
-        assertNotNull(webhook.getResolvedAt());
-        assertNull(webhook.getNextAttemptAt());
-    }
+                when(repository.findDueForUpdate(any(Instant.class)))
+                                .thenReturn(List.of(webhook));
 
-    @Test
-    void marksWebhookPendingWhenRetriesRemain() {
+                List<UUID> claimed = service.claimDue();
 
-        UUID id = UUID.randomUUID();
+                assertEquals(List.of(id), claimed);
+                assertEquals(1, webhook.getRetryCount());
+                assertEquals(UnmatchedWebhookStatus.RETRYING, webhook.getStatus());
+                assertNotNull(webhook.getLastAttemptAt());
+                assertNotNull(webhook.getNextAttemptAt());
 
-        UnmatchedProviderWebhook webhook = new UnmatchedProviderWebhook();
-        webhook.setId(id);
-        webhook.setStatus(UnmatchedWebhookStatus.RETRYING);
-        webhook.setRetryCount(2);
-        webhook.setMaxRetries(10);
+                verify(repository).saveAll(List.of(webhook));
+        }
 
-        when(repository.findByIdForUpdate(id))
-                .thenReturn(Optional.of(webhook));
+        @Test
+        void marksWebhookResolved() {
 
-        service.markFailed(id, "Refund still not found");
+                UUID id = UUID.randomUUID();
 
-        assertEquals(UnmatchedWebhookStatus.PENDING, webhook.getStatus());
-        assertEquals("Refund still not found", webhook.getFailureReason());
-        assertNotNull(webhook.getNextAttemptAt());
-    }
+                UnmatchedProviderWebhook webhook = new UnmatchedProviderWebhook();
+                webhook.setId(id);
+                webhook.setStatus(UnmatchedWebhookStatus.RETRYING);
 
-    @Test
-    void exhaustsWebhookWhenRetryLimitIsReached() {
+                when(repository.findByIdForUpdate(id))
+                                .thenReturn(Optional.of(webhook));
 
-        UUID id = UUID.randomUUID();
+                service.markResolved(id);
 
-        UnmatchedProviderWebhook webhook = new UnmatchedProviderWebhook();
-        webhook.setId(id);
-        webhook.setStatus(UnmatchedWebhookStatus.RETRYING);
-        webhook.setRetryCount(10);
-        webhook.setMaxRetries(10);
+                assertEquals(UnmatchedWebhookStatus.RESOLVED, webhook.getStatus());
+                assertNotNull(webhook.getResolvedAt());
+                assertNull(webhook.getNextAttemptAt());
 
-        when(repository.findByIdForUpdate(id))
-                .thenReturn(Optional.of(webhook));
+                verify(paymentMetrics).recordQuarantineResolved();
+        }
 
-        service.markFailed(id, "Still unmatched");
+        @Test
+        void marksWebhookPendingWhenRetriesRemain() {
 
-        assertEquals(UnmatchedWebhookStatus.EXHAUSTED, webhook.getStatus());
-        assertNull(webhook.getNextAttemptAt());
-    }
+                UUID id = UUID.randomUUID();
+
+                UnmatchedProviderWebhook webhook = new UnmatchedProviderWebhook();
+                webhook.setId(id);
+                webhook.setStatus(UnmatchedWebhookStatus.RETRYING);
+                webhook.setRetryCount(2);
+                webhook.setMaxRetries(10);
+
+                when(repository.findByIdForUpdate(id))
+                                .thenReturn(Optional.of(webhook));
+
+                service.markFailed(id, "Refund still not found");
+
+                assertEquals(UnmatchedWebhookStatus.PENDING, webhook.getStatus());
+                assertEquals("Refund still not found", webhook.getFailureReason());
+                assertNotNull(webhook.getNextAttemptAt());
+        }
+
+        @Test
+        void exhaustsWebhookWhenRetryLimitIsReached() {
+
+                UUID id = UUID.randomUUID();
+
+                UnmatchedProviderWebhook webhook = new UnmatchedProviderWebhook();
+                webhook.setId(id);
+                webhook.setStatus(UnmatchedWebhookStatus.RETRYING);
+                webhook.setRetryCount(10);
+                webhook.setMaxRetries(10);
+
+                when(repository.findByIdForUpdate(id))
+                                .thenReturn(Optional.of(webhook));
+
+                service.markFailed(id, "Still unmatched");
+
+                assertEquals(UnmatchedWebhookStatus.EXHAUSTED, webhook.getStatus());
+                assertNull(webhook.getNextAttemptAt());
+
+                verify(paymentMetrics).recordQuarantineExhausted();
+        }
 }

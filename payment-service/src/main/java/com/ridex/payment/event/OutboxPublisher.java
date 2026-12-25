@@ -8,6 +8,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import com.ridex.payment.config.PaymentMetrics;
 import com.ridex.payment.entity.OutboxEvent;
 import com.ridex.payment.repository.OutboxEventRepository;
 
@@ -23,25 +24,25 @@ public class OutboxPublisher {
     private static final String PAYMENT_CREATED_TOPIC = "payment.created";
 
     private final OutboxEventRepository outboxEventRepository;
+    private final PaymentMetrics paymentMetrics;
 
     @Qualifier("outboxKafkaTemplate")
     private final KafkaTemplate<String, String> kafkaTemplate;
 
     public OutboxPublisher(
             OutboxEventRepository outboxEventRepository,
-            @Qualifier("outboxKafkaTemplate")
-            KafkaTemplate<String, String> kafkaTemplate
-    ) {
+            PaymentMetrics paymentMetrics,
+            @Qualifier("outboxKafkaTemplate") KafkaTemplate<String, String> kafkaTemplate) {
         this.outboxEventRepository = outboxEventRepository;
+        this.paymentMetrics = paymentMetrics;
         this.kafkaTemplate = kafkaTemplate;
     }
 
     @Scheduled(fixedDelayString = "${outbox.publisher.fixed-delay-ms:1000}")
     public void publishEvents() {
 
-        List<OutboxEvent> events =
-                outboxEventRepository
-                        .findTop100ByPublishedAtIsNullOrderByCreatedAtAsc();
+        List<OutboxEvent> events = outboxEventRepository
+                .findTop100ByPublishedAtIsNullOrderByCreatedAtAsc();
 
         for (OutboxEvent event : events) {
             publish(event);
@@ -52,7 +53,9 @@ public class OutboxPublisher {
 
         String topic;
         String eventType = event.getEventType();
+
         switch (eventType) {
+
             case "PAYMENT_SUCCEEDED":
                 topic = PAYMENT_SUCCEEDED_TOPIC;
                 break;
@@ -60,7 +63,7 @@ public class OutboxPublisher {
             case "PAYMENT_FAILED":
                 topic = PAYMENT_FAILED_TOPIC;
                 break;
-            
+
             case "PAYMENT_REFUNDED":
                 topic = PAYMENT_REFUNDED_TOPIC;
                 break;
@@ -74,33 +77,64 @@ public class OutboxPublisher {
                 break;
         }
 
+        long startedAt = System.nanoTime();
+
+        paymentMetrics.recordOutboxPublishAttempt(eventType);
+
         try {
-            kafkaTemplate
-                    .send(
-                            topic,
-                            event.getAggregateId().toString(),
-                            event.getPayload()
-                    )
-                    .whenComplete((result, exception) -> {
+
+            kafkaTemplate.send(
+                    topic,
+                    event.getAggregateId().toString(),
+                    event.getPayload()).whenComplete((result, exception) -> {
+
+                        long duration = System.nanoTime() - startedAt;
 
                         if (exception != null) {
+
+                            paymentMetrics.recordOutboxPublishFailed(eventType);
+
                             log.error(
                                     "Failed to publish outbox event: {}",
                                     event.getId(),
-                                    exception
-                            );
-                            return;
+                                    exception);
+
+                        } else {
+
+                            try {
+
+                                markAsPublished(event);
+
+                                paymentMetrics.recordOutboxPublishSucceeded(eventType);
+
+                            } catch (Exception ex) {
+
+                                paymentMetrics.recordOutboxPublishFailed(eventType);
+
+                                log.error(
+                                        "Kafka acknowledged event but marking outbox record failed: {}",
+                                        event.getId(),
+                                        ex);
+                            }
                         }
 
-                        markAsPublished(event);
+                        paymentMetrics.recordOutboxPublishDuration(
+                                eventType,
+                                duration);
                     });
 
-        } catch (Exception e) {
+        } catch (Exception ex) {
+
+            paymentMetrics.recordOutboxPublishFailed(eventType);
+
+            paymentMetrics.recordOutboxPublishDuration(
+                    eventType,
+                    System.nanoTime() - startedAt);
+
             log.error(
                     "Failed to send outbox event: {}",
                     event.getId(),
-                    e
-            );
+                    ex);
         }
     }
 
@@ -113,7 +147,6 @@ public class OutboxPublisher {
         log.info(
                 "Published outbox event for {}: {}",
                 event.getEventType(),
-                event.getId()
-        );
+                event.getId());
     }
 }

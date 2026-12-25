@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import com.ridex.payment.config.PaymentMetrics;
 import com.ridex.payment.dto.PaymentProviderRefundWebhook;
 import com.ridex.payment.entity.UnmatchedProviderWebhook;
 import com.ridex.payment.service.Impl.PaymentRefundWebhookProcessor;
@@ -22,6 +23,7 @@ public class UnmatchedWebhookReconciliationJob {
 
     private final UnmatchedWebhookQuarantineService quarantineService;
     private final PaymentRefundWebhookProcessor processor;
+    private final PaymentMetrics paymentMetrics;
 
     @Scheduled(fixedDelayString = "${payment.webhooks.reconciliation.fixed-delay-ms:30000}")
     public void reconcile() {
@@ -35,7 +37,11 @@ public class UnmatchedWebhookReconciliationJob {
 
     private void reconcileOne(UUID id) {
 
+        long startedAt = System.nanoTime();
+
         UnmatchedProviderWebhook stored;
+
+        paymentMetrics.recordReconciliationAttempt();
 
         try {
 
@@ -54,16 +60,27 @@ public class UnmatchedWebhookReconciliationJob {
 
         } catch (Exception ex) {
 
+            paymentMetrics.recordReconciliationFailed();
+
             log.warn(
                     "Refund webhook reconciliation failed. quarantineId={}, reason={}",
                     id,
                     ex.getMessage());
 
             quarantineService.markFailed(id, ex.getMessage());
+
+            paymentMetrics.recordReconciliationDuration(
+                    System.nanoTime() - startedAt);
+
             return;
         }
 
         quarantineService.markResolved(id);
+
+        paymentMetrics.recordReconciliationSucceeded();
+
+        paymentMetrics.recordReconciliationDuration(
+                System.nanoTime() - startedAt);
 
         log.info(
                 "Resolved quarantined refund webhook. eventId={}, quarantineId={}",

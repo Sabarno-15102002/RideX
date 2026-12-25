@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.ridex.payment.config.PaymentMetrics;
 import com.ridex.payment.config.PaymentProperties;
 import com.ridex.payment.dto.request.InitiatePaymentRequest;
 import com.ridex.payment.dto.request.VerifyPaymentRequest;
@@ -44,6 +45,7 @@ public class PaymentController {
         private final PaymentCheckoutVerificationService checkoutVerificationService;
         private final PaymentProperties paymentProperties;
         private final PaymentRefundWebhookService paymentRefundWebhookService;
+        private final PaymentMetrics paymentMetrics;
 
         @GetMapping("/trips/{tripId}")
         public ResponseEntity<PaymentResponse> getPaymentByTrip(
@@ -62,11 +64,16 @@ public class PaymentController {
 
                 String normalizedProvider = provider.toLowerCase(Locale.ROOT);
 
+                paymentMetrics.recordWebhookReceived(normalizedProvider);
+
                 String configuredProvider = paymentProperties.getProvider() == null
                                 ? "mock"
                                 : paymentProperties.getProvider().toLowerCase(Locale.ROOT);
 
                 if (!normalizedProvider.equals(configuredProvider)) {
+
+                        paymentMetrics.recordWebhookRejected("provider_mismatch");
+
                         throw new InvalidWebhookSignatureException(
                                         "Webhook provider does not match configured payment provider");
                 }
@@ -80,6 +87,9 @@ public class PaymentController {
                                 .verify(rawPayload, signature);
 
                 if (!validSignature) {
+
+                        paymentMetrics.recordWebhookRejected("invalid_signature");
+
                         throw new InvalidWebhookSignatureException(
                                         "Invalid payment provider signature");
                 }

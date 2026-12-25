@@ -40,6 +40,28 @@ public class PaymentWebhookServiceImpl
         @Transactional
         public void process(PaymentProviderWebhook webhook) {
 
+                long startedAt = System.nanoTime();
+
+                try {
+
+                        processInternal(webhook);
+
+                        paymentMetrics.recordWebhookProcessed("payment");
+
+                } catch (RuntimeException ex) {
+
+                        paymentMetrics.recordWebhookFailed("payment");
+                        throw ex;
+
+                } finally {
+
+                        paymentMetrics.recordWebhookProcessingDuration(
+                                        "payment",
+                                        System.nanoTime() - startedAt);
+                }
+        }
+
+        private void processInternal(PaymentProviderWebhook webhook) {
                 if (webhook.eventId() == null || webhook.eventId().isBlank()) {
                         throw new IllegalOperationException(
                                         "Provider event ID is required");
@@ -47,6 +69,7 @@ public class PaymentWebhookServiceImpl
 
                 // 1. Ignore an already processed provider event.
                 if (paymentProviderEventRepository.existsById(webhook.eventId())) {
+                        paymentMetrics.recordWebhookDuplicate("payment");
                         return;
                 }
 

@@ -1,5 +1,8 @@
 package com.ridex.payment.service;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 import java.time.Instant;
@@ -12,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.ridex.payment.config.PaymentMetrics;
 import com.ridex.payment.dto.UnmatchedWebhookStatus;
 import com.ridex.payment.entity.UnmatchedProviderWebhook;
 import com.ridex.payment.exception.ResourceNotFoundException;
@@ -26,6 +30,9 @@ class UnmatchedWebhookReconciliationJobTest {
         @Mock
         private PaymentRefundWebhookProcessor processor;
 
+        @Mock
+        private PaymentMetrics paymentMetrics;
+
         private UnmatchedWebhookReconciliationJob job;
 
         private UUID id;
@@ -36,7 +43,8 @@ class UnmatchedWebhookReconciliationJobTest {
 
                 job = new UnmatchedWebhookReconciliationJob(
                                 quarantineService,
-                                processor);
+                                processor,
+                                paymentMetrics);
 
                 id = UUID.randomUUID();
 
@@ -77,6 +85,9 @@ class UnmatchedWebhookReconciliationJobTest {
                 verify(quarantineService).markResolved(id);
                 verify(quarantineService, never())
                                 .markFailed(any(), anyString());
+
+                verify(paymentMetrics).recordReconciliationAttempt();
+                verify(paymentMetrics).recordReconciliationSucceeded();
         }
 
         @Test
@@ -99,6 +110,9 @@ class UnmatchedWebhookReconciliationJobTest {
                                 "Refund not found");
 
                 verify(quarantineService, never()).markResolved(id);
+
+                verify(paymentMetrics).recordReconciliationAttempt();
+                verify(paymentMetrics).recordReconciliationFailed();
         }
 
         @Test
