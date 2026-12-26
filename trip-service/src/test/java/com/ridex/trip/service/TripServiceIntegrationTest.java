@@ -1,10 +1,11 @@
-
 package com.ridex.trip.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.ridex.trip.config.TripMetrics;
+import com.ridex.trip.dto.CancellationReason;
 import com.ridex.trip.dto.TripStatus;
+import com.ridex.trip.dto.request.CancelTripRequest;
 import com.ridex.trip.dto.request.CreateTripRequest;
 import com.ridex.trip.dto.response.TripResponse;
 import com.ridex.trip.entity.*;
@@ -150,6 +151,10 @@ class TripServiceIntegrationTest {
                                                 12.9352,
                                                 77.6245));
         }
+
+        private final CancelTripRequest cancellationRequest = new CancelTripRequest(
+                        CancellationReason.CHANGED_PLANS,
+                        "My plans have changed");
 
         @Test
         void createTrip_shouldPersistTripAndOutboxEvent() {
@@ -558,7 +563,7 @@ class TripServiceIntegrationTest {
                                 Instant.now());
 
                 Throwable[] outcomes = runConcurrently(
-                                () -> tripService.cancelTrip(userId, tripId),
+                                () -> tripService.cancelTrip(userId, tripId, cancellationRequest),
                                 () -> tripService.handleDriverRideAccepted(acceptedEvent));
 
                 assertAllowedConcurrencyOutcome(outcomes[0]);
@@ -602,7 +607,7 @@ class TripServiceIntegrationTest {
                                 Instant.now());
 
                 Throwable[] outcomes = runConcurrently(
-                                () -> tripService.cancelTrip(userId, tripId),
+                                () -> tripService.cancelTrip(userId, tripId, cancellationRequest),
                                 () -> tripService.handleDriverTripStarted(startedEvent));
 
                 assertAllowedConcurrencyOutcome(outcomes[0]);
@@ -664,7 +669,7 @@ class TripServiceIntegrationTest {
                                 completedAt);
 
                 Throwable[] outcomes = runConcurrently(
-                                () -> tripService.cancelTrip(userId, tripId),
+                                () -> tripService.cancelTrip(userId, tripId, cancellationRequest),
                                 () -> tripService.handleDriverTripCompleted(completedEvent));
 
                 assertAllowedConcurrencyOutcome(outcomes[0]);
@@ -704,8 +709,8 @@ class TripServiceIntegrationTest {
                 UUID userId = riderIdentityRepository.findAll().get(0).getUserId();
 
                 Throwable[] outcomes = runConcurrently(
-                                () -> tripService.cancelTrip(userId, tripId),
-                                () -> tripService.cancelTrip(userId, tripId));
+                                () -> tripService.cancelTrip(userId, tripId, cancellationRequest),
+                                () -> tripService.cancelTrip(userId, tripId, cancellationRequest));
 
                 assertNull(outcomes[0]);
                 assertNull(outcomes[1]);

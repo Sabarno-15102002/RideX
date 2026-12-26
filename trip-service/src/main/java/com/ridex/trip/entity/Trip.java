@@ -3,6 +3,7 @@ package com.ridex.trip.entity;
 import java.time.Instant;
 import java.util.UUID;
 
+import com.ridex.trip.dto.CancellationReason;
 import com.ridex.trip.dto.TripStatus;
 
 import jakarta.persistence.Column;
@@ -24,14 +25,11 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @Entity
-@Table(
-        name = "trips",
-        indexes = {
-                @Index(name = "idx_trips_rider_id", columnList = "rider_id"),
-                @Index(name = "idx_trips_driver_id", columnList = "driver_id"),
-                @Index(name = "idx_trips_status", columnList = "status")
-        }
-)
+@Table(name = "trips", indexes = {
+        @Index(name = "idx_trips_rider_id", columnList = "rider_id"),
+        @Index(name = "idx_trips_driver_id", columnList = "driver_id"),
+        @Index(name = "idx_trips_status", columnList = "status")
+})
 @Getter
 @Setter
 @NoArgsConstructor
@@ -85,6 +83,13 @@ public class Trip {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cancellation_reason", length = 40)
+    private CancellationReason cancellationReason;
+
+    @Column(name = "cancellation_description", length = 500)
+    private String cancellationDescription;
 
     @Version
     @Column(nullable = false)

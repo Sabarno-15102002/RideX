@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.ridex.trip.config.TripMetrics;
 import com.ridex.trip.dto.PaymentSummary;
 import com.ridex.trip.dto.TripStatus;
+import com.ridex.trip.dto.request.CancelTripRequest;
 import com.ridex.trip.dto.request.CreateTripRequest;
 import com.ridex.trip.dto.response.TripResponse;
 import com.ridex.trip.dto.response.TripStatusResponse;
@@ -341,7 +342,7 @@ public class TripServiceImpl implements TripService {
                         return;
                 }
 
-                Trip trip = tripRepository.findById(event.tripId())
+                Trip trip = tripRepository.findByIdForUpdate(event.tripId())
                                 .orElseThrow(() -> new ResourceNotFoundException(
                                                 "Trip not found: " + event.tripId()));
 
@@ -465,7 +466,10 @@ public class TripServiceImpl implements TripService {
         @Override
         @Transactional
         @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#tripId")
-        public void cancelTrip(UUID userId, UUID tripId) {
+        public void cancelTrip(
+                        UUID userId,
+                        UUID tripId,
+                        CancelTripRequest request) {
 
                 // Verify that the authenticated user has a rider profile.
                 RiderIdentity riderIdentity = riderIdentityRepository.findById(userId)
@@ -488,16 +492,11 @@ public class TripServiceImpl implements TripService {
                         return;
                 }
 
-                // A completed trip cannot be cancelled.
-                if (trip.getStatus() == TripStatus.TRIP_COMPLETED) {
+                if (trip.getStatus() == TripStatus.TRIP_COMPLETED
+                                || trip.getStatus() == TripStatus.TRIP_STARTED) {
                         throw new IllegalOperationException(
-                                        "A completed trip cannot be cancelled");
-                }
-
-                // Do not allow rider cancellation after the ride has started.
-                if (trip.getStatus() == TripStatus.TRIP_STARTED) {
-                        throw new IllegalOperationException(
-                                        "A trip cannot be cancelled after it has started");
+                                        "Trip cannot be cancelled in its current status: "
+                                                        + trip.getStatus());
                 }
 
                 // Only allow cancellation from valid pre-trip states.
@@ -516,6 +515,8 @@ public class TripServiceImpl implements TripService {
 
                 trip.setStatus(TripStatus.CANCELLED);
                 trip.setCancelledAt(now);
+                trip.setCancellationReason(request.reason());
+                trip.setCancellationDescription(request.description());
                 trip.setUpdatedAt(now);
 
                 tripRepository.save(trip);
@@ -533,9 +534,10 @@ public class TripServiceImpl implements TripService {
                 tripMetrics.tripCancelled();
 
                 log.info(
-                                "Trip cancelled: tripId={}, riderId={}, driverId={}",
+                                "Trip cancelled: tripId={}, riderId={}, driverId={}, reason={}",
                                 trip.getId(),
                                 trip.getRiderId(),
-                                trip.getDriverId());
+                                trip.getDriverId(),
+                                request.reason());
         }
 }

@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.ridex.trip.config.SecurityUtils;
+import com.ridex.trip.dto.request.CancelTripRequest;
 import com.ridex.trip.dto.request.CreateTripRequest;
 import com.ridex.trip.dto.response.TripPaymentResponse;
 import com.ridex.trip.dto.response.TripResponse;
@@ -66,11 +67,12 @@ public class TripController {
 
     @PostMapping("/{tripId}/cancel")
     public ResponseEntity<Void> cancelTrip(
-            @PathVariable UUID tripId) {
+            @PathVariable UUID tripId,
+            @Valid @RequestBody CancelTripRequest request) {
 
         UUID userId = SecurityUtils.getCurrentUserId();
 
-        tripService.cancelTrip(userId, tripId);
+        tripService.cancelTrip(userId, tripId, request);
 
         return ResponseEntity.noContent().build();
     }

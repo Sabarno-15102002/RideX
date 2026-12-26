@@ -1,8 +1,10 @@
 package com.ridex.trip.controller;
 
 import com.ridex.trip.dto.AuthenticatedUser;
+import com.ridex.trip.dto.CancellationReason;
 import com.ridex.trip.dto.PaymentStatus;
 import com.ridex.trip.dto.TripStatus;
+import com.ridex.trip.dto.request.CancelTripRequest;
 import com.ridex.trip.dto.request.CreateTripRequest;
 import com.ridex.trip.dto.response.TripPaymentResponse;
 import com.ridex.trip.dto.response.TripResponse;
@@ -11,6 +13,9 @@ import com.ridex.trip.exception.InvalidCredentialsException;
 import com.ridex.trip.service.RiderIdentityService;
 import com.ridex.trip.service.TripService;
 import com.ridex.trip.service.util.TripPaymentQueryService;
+
+import jakarta.validation.ValidatorFactory;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +34,11 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
+import static org.mockito.Mockito.verify;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(MockitoExtension.class)
 class TripControllerTest {
@@ -137,20 +147,56 @@ class TripControllerTest {
 
     @Test
     void cancelTrip_shouldUseAuthenticatedUserAndReturnNoContent() {
-        ResponseEntity<Void> response = controller.cancelTrip(tripId);
+
+        CancelTripRequest request = new CancelTripRequest(
+                CancellationReason.CHANGED_PLANS,
+                "My plans have changed");
+
+        ResponseEntity<Void> response = controller.cancelTrip(tripId, request);
 
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
-        verify(tripService).cancelTrip(userId, tripId);
+
+        verify(tripService).cancelTrip(
+                userId,
+                tripId,
+                request);
     }
 
     @Test
     void cancelTrip_shouldFailWhenNoAuthenticatedUserExists() {
         SecurityContextHolder.clearContext();
 
+        CancelTripRequest request = new CancelTripRequest(
+                CancellationReason.CHANGED_PLANS,
+                "My plans have changed");
+
         assertThrows(
                 InvalidCredentialsException.class,
-                () -> controller.cancelTrip(tripId));
+                () -> controller.cancelTrip(tripId, request));
 
         verifyNoInteractions(tripService);
+    }
+
+    @Test
+    void cancelTrip_shouldRejectRequestWhenCancellationReasonIsMissing() {
+        ValidatorFactory factory = Validation.buildDefaultValidatorFactory();
+
+        try {
+            Validator validator = factory.getValidator();
+
+            CancelTripRequest request = new CancelTripRequest(
+                    null,
+                    "My plans have changed");
+
+            var violations = validator.validate(request);
+
+            assertFalse(violations.isEmpty());
+
+            assertTrue(violations.stream().anyMatch(violation -> violation.getPropertyPath().toString().equals("reason")
+                    && violation.getMessage().equals(
+                            "Cancellation reason is required")));
+        } finally {
+            factory.close();
+        }
     }
 }

@@ -1,8 +1,10 @@
 package com.ridex.trip.service.Impl;
 
 import com.ridex.trip.config.TripMetrics;
+import com.ridex.trip.dto.CancellationReason;
 import com.ridex.trip.dto.PaymentStatus;
 import com.ridex.trip.dto.TripStatus;
+import com.ridex.trip.dto.request.CancelTripRequest;
 import com.ridex.trip.dto.request.CreateTripRequest;
 import com.ridex.trip.dto.response.TripResponse;
 import com.ridex.trip.dto.response.TripStatusResponse;
@@ -95,6 +97,10 @@ class TripServiceImplTest {
                 when(processedEventRepository.existsById(any(UUID.class))).thenReturn(false);
                 when(tripRepository.findById(tripId)).thenReturn(Optional.of(trip));
         }
+
+        private final CancelTripRequest cancellationRequest = new CancelTripRequest(
+                        CancellationReason.CHANGED_PLANS,
+                        "My plans have changed");
 
         // ---------------------------------------------------------------------
         // Trip creation
@@ -898,19 +904,6 @@ class TripServiceImplTest {
                                                                 eventId, tripId, driverId, Instant.now())));
         }
 
-        private void givenCancellableTrip(TripStatus status, UUID userId) {
-                RiderIdentity identity = RiderIdentity.builder()
-                                .userId(userId)
-                                .riderId(riderId)
-                                .build();
-
-                when(riderIdentityRepository.findById(userId))
-                                .thenReturn(Optional.of(identity));
-
-                when(tripRepository.findByIdForUpdate(tripId))
-                                .thenReturn(Optional.of(tripWithStatus(status)));
-        }
-
         @Test
         void cancelTrip_cancelsRequestedTripAndCreatesOutboxEvent() {
                 UUID userId = UUID.randomUUID();
@@ -926,7 +919,7 @@ class TripServiceImplTest {
                 when(tripRepository.findByIdForUpdate(tripId))
                                 .thenReturn(Optional.of(trip));
 
-                tripService.cancelTrip(userId, tripId);
+                tripService.cancelTrip(userId, tripId, cancellationRequest);
 
                 assertEquals(TripStatus.CANCELLED, trip.getStatus());
                 assertNotNull(trip.getCancelledAt());
@@ -970,7 +963,7 @@ class TripServiceImplTest {
                 when(tripRepository.findByIdForUpdate(tripId))
                                 .thenReturn(Optional.of(trip));
 
-                tripService.cancelTrip(userId, tripId);
+                tripService.cancelTrip(userId, tripId, cancellationRequest);
 
                 assertEquals(TripStatus.CANCELLED, trip.getStatus());
                 assertNotNull(trip.getCancelledAt());
@@ -991,7 +984,7 @@ class TripServiceImplTest {
                                 .thenReturn(Optional.of(tripWithStatus(TripStatus.REQUESTED)));
 
                 assertThrows(IllegalOperationException.class,
-                                () -> tripService.cancelTrip(userId, tripId));
+                                () -> tripService.cancelTrip(userId, tripId, cancellationRequest));
 
                 verify(tripRepository, never()).save(any());
                 verify(outboxEventService, never()).saveTripCancelledEvent(any());
@@ -1016,7 +1009,7 @@ class TripServiceImplTest {
                                 .thenReturn(Optional.of(tripWithStatus(status)));
 
                 assertThrows(IllegalOperationException.class,
-                                () -> tripService.cancelTrip(userId, tripId));
+                                () -> tripService.cancelTrip(userId, tripId, cancellationRequest));
 
                 verify(tripRepository, never()).save(any());
                 verify(outboxEventService, never()).saveTripCancelledEvent(any());
@@ -1037,7 +1030,7 @@ class TripServiceImplTest {
                 when(tripRepository.findByIdForUpdate(tripId))
                                 .thenReturn(Optional.of(trip));
 
-                assertDoesNotThrow(() -> tripService.cancelTrip(userId, tripId));
+                assertDoesNotThrow(() -> tripService.cancelTrip(userId, tripId, cancellationRequest));
 
                 verify(tripRepository, never()).save(any());
                 verify(outboxEventService, never()).saveTripCancelledEvent(any());
@@ -1051,7 +1044,7 @@ class TripServiceImplTest {
                                 .thenReturn(Optional.empty());
 
                 assertThrows(ResourceNotFoundException.class,
-                                () -> tripService.cancelTrip(userId, tripId));
+                                () -> tripService.cancelTrip(userId, tripId, cancellationRequest));
 
                 verify(tripRepository, never()).findByIdForUpdate(any());
         }
@@ -1070,6 +1063,69 @@ class TripServiceImplTest {
                                 .thenReturn(Optional.empty());
 
                 assertThrows(ResourceNotFoundException.class,
-                                () -> tripService.cancelTrip(userId, tripId));
+                                () -> tripService.cancelTrip(userId, tripId, cancellationRequest));
+        }
+
+        @Test
+        void cancelTrip_shouldPersistCancellationReasonAndDescription() {
+                UUID userId = UUID.randomUUID();
+
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                Trip trip = tripWithStatus(TripStatus.DRIVER_ASSIGNED);
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                tripService.cancelTrip(userId, tripId, cancellationRequest);
+
+                assertEquals(TripStatus.CANCELLED, trip.getStatus());
+                assertEquals(
+                                CancellationReason.CHANGED_PLANS,
+                                trip.getCancellationReason());
+                assertEquals(
+                                "My plans have changed",
+                                trip.getCancellationDescription());
+                assertNotNull(trip.getCancelledAt());
+
+                verify(outboxEventService).saveTripCancelledEvent(any());
+        }
+
+        @Test
+        void cancelTrip_alreadyCancelledShouldNotOverwriteOriginalReason() {
+                UUID userId = UUID.randomUUID();
+
+                RiderIdentity identity = RiderIdentity.builder()
+                                .userId(userId)
+                                .riderId(riderId)
+                                .build();
+
+                Trip trip = tripWithStatus(TripStatus.CANCELLED);
+                trip.setCancellationReason(CancellationReason.DRIVER_DELAY);
+                trip.setCancellationDescription("Original cancellation");
+
+                when(riderIdentityRepository.findById(userId))
+                                .thenReturn(Optional.of(identity));
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                tripService.cancelTrip(userId, tripId, cancellationRequest);
+
+                assertEquals(
+                                CancellationReason.DRIVER_DELAY,
+                                trip.getCancellationReason());
+
+                assertEquals(
+                                "Original cancellation",
+                                trip.getCancellationDescription());
+
+                verify(outboxEventService, never()).saveTripCancelledEvent(any());
         }
 }

@@ -2,6 +2,7 @@ package com.ridex.trip.service;
 
 import java.util.UUID;
 
+import com.ridex.trip.dto.request.CancelTripRequest;
 import com.ridex.trip.dto.request.CreateTripRequest;
 import com.ridex.trip.dto.response.TripResponse;
 import com.ridex.trip.dto.response.TripStatusResponse;
@@ -35,6 +36,9 @@ public interface TripService {
 
     TripResponse getTrip(UUID userId, UUID tripId);
 
-    void cancelTrip(UUID userId, UUID tripId);
+    void cancelTrip(
+        UUID userId,
+        UUID tripId,
+        CancelTripRequest request);
 
 }
