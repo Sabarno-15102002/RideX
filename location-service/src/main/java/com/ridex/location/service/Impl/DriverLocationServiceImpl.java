@@ -288,52 +288,48 @@ public class DriverLocationServiceImpl implements DriverLocationService {
 
                 ValueOperations<String, String> valueOperations = redisTemplate.opsForValue();
 
-                Boolean claimed = valueOperations.setIfAbsent(
+                // Return only when all previous processing completed successfully.
+                if ("1".equals(valueOperations.get(processedEventKey))) {
+
+                        log.info(
+                                        "Ignoring already processed trip cancellation: eventId={}, tripId={}",
+                                        event.eventId(),
+                                        event.tripId());
+
+                        return;
+                }
+
+                /*
+                 * First persist the cancelled-trip marker.
+                 *
+                 * If the application crashes after this operation,
+                 * the next Kafka delivery can still continue processing.
+                 */
+                valueOperations.set(
+                                cancelledTripKey,
+                                "1",
+                                TRIP_COMPLETED_TTL);
+
+                /*
+                 * Revocation is idempotent.
+                 * Repeating it after a crash is safe.
+                 */
+                subscriptionRegistry.revokeTrip(
+                                event.tripId(),
+                                "TRIP_CANCELLED");
+
+                /*
+                 * Mark the event processed only after all required
+                 * cancellation operations have completed.
+                 */
+                valueOperations.set(
                                 processedEventKey,
                                 "1",
                                 PROCESSED_EVENT_TTL);
 
-                if (Boolean.FALSE.equals(claimed)) {
-                        log.info(
-                                        "Ignoring duplicate trip cancellation event: eventId={}, tripId={}",
-                                        event.eventId(),
-                                        event.tripId());
-                        return;
-                }
-
-                if (claimed == null) {
-                        throw new IllegalStateException(
-                                        "Could not claim trip cancellation event: " + event.eventId());
-                }
-
-                try {
-
-                        // Stop all future location delivery for this trip.
-                        subscriptionRegistry.revokeTrip(
-                                        event.tripId(),
-                                        "TRIP_CANCELLED");
-
-                        // Record the cancelled trip for additional access checks.
-                        valueOperations.set(
-                                        cancelledTripKey,
-                                        "1",
-                                        TRIP_COMPLETED_TTL);
-
-                        log.info(
-                                        "Trip cancellation processed and location access revoked: tripId={}, eventId={}",
-                                        event.tripId(),
-                                        event.eventId());
-
-                } catch (RuntimeException exception) {
-
-                        // Allow Kafka redelivery if processing fails.
-                        try {
-                                redisTemplate.delete(processedEventKey);
-                        } catch (RuntimeException cleanupException) {
-                                exception.addSuppressed(cleanupException);
-                        }
-
-                        throw exception;
-                }
+                log.info(
+                                "Trip cancellation processed and location access revoked: tripId={}, eventId={}",
+                                event.tripId(),
+                                event.eventId());
         }
 }

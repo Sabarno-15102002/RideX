@@ -537,6 +537,80 @@ class DriverReservationServicePostgresIntegrationTest {
                                 .doesNotContain("DRIVER_RIDE_REJECTED");
         }
 
+        @Test
+        void expireReservationsAndCancellationRelease_concurrently_shouldNotOverwriteTerminalState()
+                        throws Exception {
+
+                Driver driver = saveAvailableDriver();
+                UUID tripId = UUID.randomUUID();
+
+                saveReservation(
+                                driver.getId(),
+                                tripId,
+                                ReservationStatus.ACTIVE,
+                                Instant.now().minusSeconds(10));
+
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
+
+                ExecutorService executor = Executors.newFixedThreadPool(2);
+
+                try {
+                        Future<?> expiry = executor.submit(() -> {
+                                ready.countDown();
+
+                                try {
+                                        if (!start.await(10, TimeUnit.SECONDS)) {
+                                                throw new IllegalStateException("Start timeout");
+                                        }
+
+                                        reservationService.expireReservations();
+                                } catch (InterruptedException exception) {
+                                        Thread.currentThread().interrupt();
+                                        throw new RuntimeException(exception);
+                                }
+                        });
+
+                        Future<?> cancellation = executor.submit(() -> {
+                                ready.countDown();
+
+                                try {
+                                        if (!start.await(10, TimeUnit.SECONDS)) {
+                                                throw new IllegalStateException("Start timeout");
+                                        }
+
+                                        reservationService.releaseReservationForTripCancellation(
+                                                        driver.getId(),
+                                                        tripId);
+                                } catch (InterruptedException exception) {
+                                        Thread.currentThread().interrupt();
+                                        throw new RuntimeException(exception);
+                                }
+                        });
+
+                        assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+
+                        start.countDown();
+
+                        expiry.get(20, TimeUnit.SECONDS);
+                        cancellation.get(20, TimeUnit.SECONDS);
+
+                } finally {
+                        start.countDown();
+                        executor.shutdownNow();
+                }
+
+                DriverReservation finalReservation = reservationRepository.findByTripId(tripId).orElseThrow();
+
+                assertThat(finalReservation.getStatus())
+                                .isIn(
+                                                ReservationStatus.EXPIRED,
+                                                ReservationStatus.RELEASED);
+
+                assertThat(finalReservation.getStatus())
+                                .isNotEqualTo(ReservationStatus.ACTIVE);
+        }
+
         private Driver saveAvailableDriver() {
                 Driver driver = Driver.builder()
                                 .userId(UUID.randomUUID())

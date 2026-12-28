@@ -311,6 +311,40 @@ class DriverReservationRepositoryIntegrationTest {
                                 .isEqualTo(latestAccepted.getId());
         }
 
+        @Test
+        void findExpiredReservationsForUpdate_shouldReturnOnlyExpiredActiveReservations() {
+
+                Instant now = Instant.now();
+
+                DriverReservation expired = reservationRepository.saveAndFlush(
+                                createReservation(
+                                                UUID.randomUUID(),
+                                                UUID.randomUUID(),
+                                                ReservationStatus.ACTIVE,
+                                                now.minusSeconds(10)));
+
+                reservationRepository.saveAndFlush(
+                                createReservation(
+                                                UUID.randomUUID(),
+                                                UUID.randomUUID(),
+                                                ReservationStatus.ACTIVE,
+                                                now.plusSeconds(60)));
+
+                reservationRepository.saveAndFlush(
+                                createReservation(
+                                                UUID.randomUUID(),
+                                                UUID.randomUUID(),
+                                                ReservationStatus.RELEASED,
+                                                now.minusSeconds(10)));
+
+                assertThat(reservationRepository.findExpiredReservationsForUpdate(
+                                ReservationStatus.ACTIVE,
+                                now,
+                                PageRequest.of(0, 100)))
+                                .extracting(DriverReservation::getId)
+                                .containsExactly(expired.getId());
+        }
+
         private DriverReservation createReservation(
                         UUID driverId,
                         UUID tripId,

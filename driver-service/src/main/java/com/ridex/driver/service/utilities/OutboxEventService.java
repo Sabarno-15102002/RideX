@@ -9,6 +9,7 @@ import com.ridex.driver.event.DriverRideAcceptedEvent;
 import com.ridex.driver.event.DriverRideExpiredEvent;
 import com.ridex.driver.event.DriverRideRejectedEvent;
 import com.ridex.driver.event.DriverStatusChangedEvent;
+import com.ridex.driver.event.DriverTripCancellationRequestedEvent;
 import com.ridex.driver.event.DriverTripCompletedEvent;
 import com.ridex.driver.event.DriverTripStartedEvent;
 import com.ridex.driver.event.EventSerializer;
@@ -107,6 +108,18 @@ public class OutboxEventService {
                 .aggregateType("DRIVER_APPLICATION")
                 .aggregateId(event.applicationId())
                 .eventType("DRIVER_APPLICATION_APPROVED")
+                .payload(eventSerializer.serialize(event))
+                .build();
+
+        outboxEventRepository.save(outboxEvent);
+    }
+
+    public void saveDriverTripCancellationRequestedEvent(DriverTripCancellationRequestedEvent event) {
+
+        OutboxEvent outboxEvent = OutboxEvent.builder()
+                .aggregateType("DRIVER")
+                .aggregateId(event.driverId())
+                .eventType("DRIVER_TRIP_CANCELLATION_REQUESTED")
                 .payload(eventSerializer.serialize(event))
                 .build();
 

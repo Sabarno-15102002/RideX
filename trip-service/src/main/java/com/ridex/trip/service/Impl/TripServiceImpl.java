@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.ridex.trip.config.TripMetrics;
+import com.ridex.trip.dto.CancellationActor;
+import com.ridex.trip.dto.CancellationReason;
 import com.ridex.trip.dto.PaymentSummary;
 import com.ridex.trip.dto.TripStatus;
 import com.ridex.trip.dto.request.CancelTripRequest;
@@ -24,6 +26,7 @@ import com.ridex.trip.event.event.DriverMatchRequestedEvent;
 import com.ridex.trip.event.event.DriverRideAcceptedEvent;
 import com.ridex.trip.event.event.DriverRideExpiredEvent;
 import com.ridex.trip.event.event.DriverRideRejectedEvent;
+import com.ridex.trip.event.event.DriverTripCancellationRequestedEvent;
 import com.ridex.trip.event.event.DriverTripCompletedEvent;
 import com.ridex.trip.event.event.DriverTripStartedEvent;
 import com.ridex.trip.event.event.TripCancelledEvent;
@@ -517,6 +520,7 @@ public class TripServiceImpl implements TripService {
                 trip.setCancelledAt(now);
                 trip.setCancellationReason(request.reason());
                 trip.setCancellationDescription(request.description());
+                trip.setCancellationActor(CancellationActor.RIDER);
                 trip.setUpdatedAt(now);
 
                 tripRepository.save(trip);
@@ -539,5 +543,95 @@ public class TripServiceImpl implements TripService {
                                 trip.getRiderId(),
                                 trip.getDriverId(),
                                 request.reason());
+        }
+
+        @Override
+        @Transactional
+        @CacheEvict(cacheNames = { "tripStatus", "tripDetails" }, key = "#event.tripId()")
+        public void handleDriverTripCancellationRequested(
+                        DriverTripCancellationRequestedEvent event) {
+
+                if (event == null
+                                || event.eventId() == null
+                                || event.tripId() == null
+                                || event.driverId() == null
+                                || event.reason() == null) {
+                        throw new IllegalArgumentException(
+                                        "Invalid driver cancellation event");
+                }
+
+                if (processedEventRepository.existsById(event.eventId())) {
+                        return;
+                }
+
+                Trip trip = tripRepository.findByIdForUpdate(event.tripId())
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Trip not found: " + event.tripId()));
+
+                // Verify the driver assigned to the trip.
+                if (!event.driverId().equals(trip.getDriverId())) {
+                        throw new IllegalOperationException(
+                                        "Cancellation driver does not match assigned driver");
+                }
+
+                // Repeated cancellation requests must be harmless.
+                if (trip.getStatus() == TripStatus.CANCELLED) {
+                        processedEventRepository.save(
+                                        new ProcessedEvent(event.eventId(), Instant.now()));
+                        return;
+                }
+
+                // Driver cancellation is only allowed before the trip starts.
+                if (trip.getStatus() == TripStatus.TRIP_STARTED
+                                || trip.getStatus() == TripStatus.TRIP_COMPLETED) {
+                        throw new IllegalOperationException(
+                                        "Trip cannot be cancelled after it has started");
+                }
+
+                if (trip.getStatus() != TripStatus.DRIVER_ASSIGNED
+                                && trip.getStatus() != TripStatus.DRIVER_ARRIVING
+                                && trip.getStatus() != TripStatus.DRIVER_ARRIVED) {
+                        throw new IllegalOperationException(
+                                        "Trip cannot be cancelled in its current status: "
+                                                        + trip.getStatus());
+                }
+
+                Instant now = Instant.now();
+
+                trip.setStatus(TripStatus.CANCELLED);
+                trip.setCancelledAt(now);
+                trip.setCancellationActor(CancellationActor.DRIVER);
+                trip.setCancellationReason(
+                                mapDriverCancellationReason(event.reason()));
+                trip.setCancellationDescription(event.description());
+                trip.setUpdatedAt(now);
+
+                tripRepository.save(trip);
+
+                processedEventRepository.save(
+                                new ProcessedEvent(event.eventId(), now));
+
+                TripCancelledEvent cancelledEvent = new TripCancelledEvent(
+                                UUID.randomUUID(),
+                                trip.getId(),
+                                trip.getRiderId(),
+                                trip.getDriverId(),
+                                now);
+
+                outboxEventService.saveTripCancelledEvent(cancelledEvent);
+
+                tripMetrics.tripCancelled();
+        }
+
+        private CancellationReason mapDriverCancellationReason(String reason) {
+                return switch (reason) {
+                        case "VEHICLE_ISSUE" -> CancellationReason.OTHER;
+                        case "DRIVER_EMERGENCY" -> CancellationReason.OTHER;
+                        case "PICKUP_ISSUE" -> CancellationReason.WRONG_PICKUP_LOCATION;
+                        case "RIDER_UNAVAILABLE" -> CancellationReason.OTHER;
+                        case "OTHER" -> CancellationReason.OTHER;
+                        default -> throw new IllegalArgumentException(
+                                        "Unsupported driver cancellation reason: " + reason);
+                };
         }
 }

@@ -1,24 +1,35 @@
 package com.ridex.driver.service.Impl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.ridex.driver.dto.CancellationReason;
+import com.ridex.driver.dto.request.CancelDriverTripRequest;
 import com.ridex.driver.entity.Driver;
+import com.ridex.driver.entity.DriverReservation;
+import com.ridex.driver.entity.OutboxEvent;
 import com.ridex.driver.entity.ProcessedEvent;
+import com.ridex.driver.event.EventSerializer;
 import com.ridex.driver.event.TripCompletedEvent;
 import com.ridex.driver.repository.DriverRepository;
+import com.ridex.driver.repository.OutboxEventRepository;
 import com.ridex.driver.repository.ProcessedEventRepository;
 import com.ridex.driver.service.DriverReservationService;
 import com.ridex.driver.service.utilities.OutboxEventService;
 import com.ridex.driver.utilities.DriverStatus;
+import com.ridex.driver.utilities.ReservationStatus;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -34,7 +45,10 @@ import static org.mockito.Mockito.*;
 @Testcontainers
 @Import({
                 DriverTripServiceImpl.class,
-                DriverServiceImpl.class
+                DriverServiceImpl.class,
+                OutboxEventService.class,
+                EventSerializer.class,
+                DriverTripServicePostgresIntegrationTest.TestJacksonConfiguration.class
 })
 class DriverTripServicePostgresIntegrationTest {
 
@@ -59,16 +73,20 @@ class DriverTripServicePostgresIntegrationTest {
         @Autowired
         private ProcessedEventRepository processedEventRepository;
 
-        @MockitoBean
+        @MockitoSpyBean
         private OutboxEventService outboxEventService;
 
         @MockitoBean
         private DriverReservationService reservationService;
 
+        @Autowired
+        private OutboxEventRepository outboxEventRepository;
+
         @BeforeEach
         void cleanDatabase() {
                 processedEventRepository.deleteAllInBatch();
                 driverRepository.deleteAllInBatch();
+                outboxEventRepository.deleteAllInBatch();
         }
 
         @Test
@@ -135,6 +153,51 @@ class DriverTripServicePostgresIntegrationTest {
                 verifyNoInteractions(outboxEventService);
         }
 
+        @Test
+        void cancelTrip_shouldPersistCancellationRequestInOutbox() {
+                Driver driver = saveDriver(DriverStatus.ON_TRIP);
+
+                UUID tripId = UUID.randomUUID();
+
+                when(reservationService.findDriverReservation(tripId))
+                                .thenReturn(DriverReservation.builder()
+                                                .driverId(driver.getId())
+                                                .tripId(tripId)
+                                                .status(ReservationStatus.ACCEPTED)
+                                                .expiresAt(Instant.now().plusSeconds(300))
+                                                .build());
+
+                driverTripService.cancelTrip(
+                                driver.getUserId(),
+                                tripId,
+                                new CancelDriverTripRequest(
+                                                CancellationReason.VEHICLE_ISSUE,
+                                                "Vehicle has a mechanical issue"));
+
+                OutboxEvent savedEvent = outboxEventRepository
+                                .findAll()
+                                .stream()
+                                .filter(event -> event.getEventType()
+                                                .equals("DRIVER_TRIP_CANCELLATION_REQUESTED"))
+                                .findFirst()
+                                .orElseThrow();
+
+                assertThat(savedEvent.getAggregateType()).isEqualTo("DRIVER");
+                assertThat(savedEvent.getAggregateId()).isEqualTo(driver.getId());
+                assertThat(savedEvent.getPayload())
+                                .contains(
+                                                tripId.toString(),
+                                                driver.getId().toString(),
+                                                "VEHICLE_ISSUE",
+                                                "Vehicle has a mechanical issue");
+
+                Driver persistedDriver = driverRepository.findById(driver.getId())
+                                .orElseThrow();
+
+                assertThat(persistedDriver.getStatus())
+                                .isEqualTo(DriverStatus.ON_TRIP);
+        }
+
         private Driver saveDriver(DriverStatus status) {
                 return driverRepository.saveAndFlush(
                                 Driver.builder()
@@ -159,5 +222,14 @@ class DriverTripServicePostgresIntegrationTest {
                                 77.6245,
                                 now.minusSeconds(600),
                                 now);
+        }
+
+        @TestConfiguration
+        static class TestJacksonConfiguration {
+
+                @Bean
+                ObjectMapper objectMapper() {
+                        return new ObjectMapper().registerModule(new JavaTimeModule());
+                }
         }
 }

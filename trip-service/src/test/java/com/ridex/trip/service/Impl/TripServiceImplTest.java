@@ -1,6 +1,7 @@
 package com.ridex.trip.service.Impl;
 
 import com.ridex.trip.config.TripMetrics;
+import com.ridex.trip.dto.CancellationActor;
 import com.ridex.trip.dto.CancellationReason;
 import com.ridex.trip.dto.PaymentStatus;
 import com.ridex.trip.dto.TripStatus;
@@ -96,6 +97,11 @@ class TripServiceImplTest {
         private void givenTrip(Trip trip) {
                 when(processedEventRepository.existsById(any(UUID.class))).thenReturn(false);
                 when(tripRepository.findById(tripId)).thenReturn(Optional.of(trip));
+        }
+
+        private void givenTrip_new(Trip trip) {
+                when(processedEventRepository.existsById(any(UUID.class))).thenReturn(false);
+                when(tripRepository.findByIdForUpdate(tripId)).thenReturn(Optional.of(trip));
         }
 
         private final CancelTripRequest cancellationRequest = new CancelTripRequest(
@@ -479,7 +485,7 @@ class TripServiceImplTest {
         @Test
         void handleDriverTripStarted_movesTripToStarted() {
                 Trip trip = tripWithStatus(TripStatus.DRIVER_ARRIVED);
-                givenTrip(trip);
+                givenTrip_new(trip);
                 Instant startedAt = Instant.parse("2026-11-10T10:15:00Z");
                 UUID eventId = UUID.randomUUID();
 
@@ -496,7 +502,7 @@ class TripServiceImplTest {
         @Test
         void handleDriverTripStarted_throwsWhenDriverDoesNotMatch() {
                 Trip trip = tripWithStatus(TripStatus.DRIVER_ARRIVED);
-                givenTrip(trip);
+                givenTrip_new(trip);
 
                 assertThrows(IllegalOperationException.class,
                                 () -> tripService.handleDriverTripStarted(new DriverTripStartedEvent(
@@ -507,7 +513,7 @@ class TripServiceImplTest {
         @Test
         void handleDriverTripStarted_ignoresEventWhenTripIsNotDriverArrived() {
                 Trip trip = tripWithStatus(TripStatus.DRIVER_ARRIVING);
-                givenTrip(trip);
+                givenTrip_new(trip);
 
                 tripService.handleDriverTripStarted(new DriverTripStartedEvent(
                                 UUID.randomUUID(), tripId, driverId, Instant.now()));
@@ -772,7 +778,7 @@ class TripServiceImplTest {
 
                 given(processedEventRepository.existsById(eventId))
                                 .willReturn(false);
-                given(tripRepository.findById(tripId))
+                given(tripRepository.findByIdForUpdate(tripId))
                                 .willReturn(Optional.empty());
 
                 assertThrows(
@@ -1127,5 +1133,211 @@ class TripServiceImplTest {
                                 trip.getCancellationDescription());
 
                 verify(outboxEventService, never()).saveTripCancelledEvent(any());
+        }
+
+        @Test
+        void handleDriverCancellation_shouldCancelAssignedTrip() {
+                UUID eventId = UUID.randomUUID();
+                Trip trip = tripWithStatus(TripStatus.DRIVER_ASSIGNED);
+
+                when(processedEventRepository.existsById(eventId))
+                                .thenReturn(false);
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                DriverTripCancellationRequestedEvent event = driverCancellationEvent(eventId, "VEHICLE_ISSUE");
+
+                tripService.handleDriverTripCancellationRequested(event);
+
+                assertEquals(TripStatus.CANCELLED, trip.getStatus());
+                assertEquals(CancellationActor.DRIVER, trip.getCancellationActor());
+                assertEquals("Vehicle has a mechanical issue",
+                                trip.getCancellationDescription());
+                assertNotNull(trip.getCancelledAt());
+
+                verify(tripRepository).save(trip);
+
+                verify(processedEventRepository).save(
+                                argThat(processed -> eventId.equals(processed.getEventId())));
+
+                verify(outboxEventService).saveTripCancelledEvent(
+                                argThat(cancelled -> tripId.equals(cancelled.tripId())
+                                                && riderId.equals(cancelled.riderId())
+                                                && driverId.equals(cancelled.driverId())));
+
+                verify(tripMetrics).tripCancelled();
+        }
+
+        @Test
+        void handleDriverCancellation_shouldIgnoreDuplicateEvent() {
+                UUID eventId = UUID.randomUUID();
+
+                when(processedEventRepository.existsById(eventId))
+                                .thenReturn(true);
+
+                tripService.handleDriverTripCancellationRequested(
+                                driverCancellationEvent(eventId, "VEHICLE_ISSUE"));
+
+                verifyNoInteractions(tripRepository);
+                verify(outboxEventService, never())
+                                .saveTripCancelledEvent(any());
+                verify(processedEventRepository, never())
+                                .save(any(ProcessedEvent.class));
+        }
+
+        @Test
+        void handleDriverCancellation_shouldRejectDifferentAssignedDriver() {
+                UUID eventId = UUID.randomUUID();
+                Trip trip = tripWithStatus(TripStatus.DRIVER_ASSIGNED);
+
+                when(processedEventRepository.existsById(eventId))
+                                .thenReturn(false);
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                DriverTripCancellationRequestedEvent event = new DriverTripCancellationRequestedEvent(
+                                eventId,
+                                tripId,
+                                otherDriverId,
+                                "VEHICLE_ISSUE",
+                                "Vehicle issue",
+                                Instant.now());
+
+                assertThrows(
+                                IllegalOperationException.class,
+                                () -> tripService.handleDriverTripCancellationRequested(event));
+
+                assertEquals(TripStatus.DRIVER_ASSIGNED, trip.getStatus());
+
+                verify(tripRepository, never()).save(any(Trip.class));
+                verify(outboxEventService, never())
+                                .saveTripCancelledEvent(any());
+        }
+
+        @Test
+        void handleDriverCancellation_shouldRejectTripThatHasStarted() {
+                UUID eventId = UUID.randomUUID();
+                Trip trip = tripWithStatus(TripStatus.TRIP_STARTED);
+
+                when(processedEventRepository.existsById(eventId))
+                                .thenReturn(false);
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                assertThrows(
+                                IllegalOperationException.class,
+                                () -> tripService.handleDriverTripCancellationRequested(
+                                                driverCancellationEvent(eventId, "VEHICLE_ISSUE")));
+
+                assertEquals(TripStatus.TRIP_STARTED, trip.getStatus());
+
+                verify(tripRepository, never()).save(any(Trip.class));
+                verify(outboxEventService, never())
+                                .saveTripCancelledEvent(any());
+        }
+
+        @Test
+        void handleDriverCancellation_shouldRejectCompletedTrip() {
+                UUID eventId = UUID.randomUUID();
+                Trip trip = tripWithStatus(TripStatus.TRIP_COMPLETED);
+
+                when(processedEventRepository.existsById(eventId))
+                                .thenReturn(false);
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                assertThrows(
+                                IllegalOperationException.class,
+                                () -> tripService.handleDriverTripCancellationRequested(
+                                                driverCancellationEvent(eventId, "VEHICLE_ISSUE")));
+
+                verify(tripRepository, never()).save(any(Trip.class));
+                verify(outboxEventService, never())
+                                .saveTripCancelledEvent(any());
+        }
+
+        @Test
+        void handleDriverCancellation_shouldBeIdempotentWhenAlreadyCancelled() {
+                UUID eventId = UUID.randomUUID();
+                Trip trip = tripWithStatus(TripStatus.CANCELLED);
+
+                when(processedEventRepository.existsById(eventId))
+                                .thenReturn(false);
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                tripService.handleDriverTripCancellationRequested(
+                                driverCancellationEvent(eventId, "VEHICLE_ISSUE"));
+
+                verify(tripRepository, never()).save(any(Trip.class));
+                verify(outboxEventService, never())
+                                .saveTripCancelledEvent(any());
+
+                verify(processedEventRepository).save(
+                                argThat(processed -> eventId.equals(processed.getEventId())));
+        }
+
+        @Test
+        void handleDriverCancellation_shouldRejectUnknownTrip() {
+                UUID eventId = UUID.randomUUID();
+
+                when(processedEventRepository.existsById(eventId))
+                                .thenReturn(false);
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.empty());
+
+                assertThrows(
+                                ResourceNotFoundException.class,
+                                () -> tripService.handleDriverTripCancellationRequested(
+                                                driverCancellationEvent(eventId, "VEHICLE_ISSUE")));
+
+                verify(outboxEventService, never())
+                                .saveTripCancelledEvent(any());
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = TripStatus.class, names = {
+                        "REQUESTED",
+                        "MATCHING"
+        })
+        void handleDriverCancellation_shouldRejectUnassignedTripStates(
+                        TripStatus status) {
+
+                UUID eventId = UUID.randomUUID();
+                Trip trip = tripWithStatus(status);
+
+                when(processedEventRepository.existsById(eventId))
+                                .thenReturn(false);
+
+                when(tripRepository.findByIdForUpdate(tripId))
+                                .thenReturn(Optional.of(trip));
+
+                assertThrows(
+                                IllegalOperationException.class,
+                                () -> tripService.handleDriverTripCancellationRequested(
+                                                driverCancellationEvent(eventId, "VEHICLE_ISSUE")));
+
+                verify(tripRepository, never()).save(any(Trip.class));
+                verify(outboxEventService, never())
+                                .saveTripCancelledEvent(any());
+        }
+
+        private DriverTripCancellationRequestedEvent driverCancellationEvent(
+                        UUID eventId,
+                        String reason) {
+
+                return new DriverTripCancellationRequestedEvent(
+                                eventId,
+                                tripId,
+                                driverId,
+                                reason,
+                                "Vehicle has a mechanical issue",
+                                Instant.now());
         }
 }

@@ -200,7 +200,7 @@ public class DriverReservationServiceImpl implements DriverReservationService {
 
                 Instant now = Instant.now();
 
-                List<DriverReservation> reservations = reservationRepository.findExpiredReservations(
+                List<DriverReservation> reservations = reservationRepository.findExpiredReservationsForUpdate(
                                 ReservationStatus.ACTIVE,
                                 now,
                                 PageRequest.of(0, 100));

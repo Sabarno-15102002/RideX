@@ -42,6 +42,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -726,6 +727,188 @@ class TripServiceIntegrationTest {
                                                 .filter(event -> event.getEventType()
                                                                 .equals("TRIP_CANCELLED"))
                                                 .count());
+        }
+
+        @Test
+        void driverCancellation_shouldPersistTripProcessedEventAndOutboxAtomically() {
+
+                TripResponse created = createTrip();
+
+                UUID tripId = created.id();
+                UUID driverId = UUID.randomUUID();
+                UUID eventId = UUID.randomUUID();
+
+                Trip trip = tripRepository.findById(tripId).orElseThrow();
+                trip.setDriverId(driverId);
+                trip.setStatus(TripStatus.DRIVER_ASSIGNED);
+                tripRepository.saveAndFlush(trip);
+
+                DriverTripCancellationRequestedEvent event = new DriverTripCancellationRequestedEvent(
+                                eventId,
+                                tripId,
+                                driverId,
+                                "VEHICLE_ISSUE",
+                                "Vehicle has a mechanical issue",
+                                Instant.now());
+
+                tripService.handleDriverTripCancellationRequested(event);
+
+                Trip updatedTrip = tripRepository.findById(tripId).orElseThrow();
+
+                assertEquals(TripStatus.CANCELLED, updatedTrip.getStatus());
+                assertNotNull(updatedTrip.getCancelledAt());
+                assertEquals(driverId, updatedTrip.getDriverId());
+                assertEquals(
+                                "Vehicle has a mechanical issue",
+                                updatedTrip.getCancellationDescription());
+
+                assertTrue(processedEventRepository.existsById(eventId));
+
+                List<OutboxEvent> cancellationEvents = outboxEventRepository.findAll()
+                                .stream()
+                                .filter(outbox -> outbox.getEventType().equals("TRIP_CANCELLED"))
+                                .toList();
+
+                assertEquals(1, cancellationEvents.size());
+
+                OutboxEvent cancellationOutbox = cancellationEvents.get(0);
+
+                assertEquals(tripId, cancellationOutbox.getAggregateId());
+
+                assertTrue(cancellationOutbox.getPayload().contains(tripId.toString()));
+                assertTrue(cancellationOutbox.getPayload().contains(driverId.toString()));
+        }
+
+        @Test
+        void driverCancellation_whenCancellationOutboxFails_shouldRollbackEverything() {
+
+                TripResponse created = createTrip();
+
+                UUID tripId = created.id();
+                UUID driverId = UUID.randomUUID();
+                UUID eventId = UUID.randomUUID();
+
+                Trip trip = tripRepository.findById(tripId).orElseThrow();
+                trip.setDriverId(driverId);
+                trip.setStatus(TripStatus.DRIVER_ASSIGNED);
+                tripRepository.saveAndFlush(trip);
+
+                doThrow(new RuntimeException("Simulated outbox failure"))
+                                .when(outboxEventService)
+                                .saveTripCancelledEvent(any(TripCancelledEvent.class));
+
+                DriverTripCancellationRequestedEvent event = new DriverTripCancellationRequestedEvent(
+                                eventId,
+                                tripId,
+                                driverId,
+                                "VEHICLE_ISSUE",
+                                "Vehicle issue",
+                                Instant.now());
+
+                assertThrows(
+                                RuntimeException.class,
+                                () -> tripService.handleDriverTripCancellationRequested(event));
+
+                Trip unchangedTrip = tripRepository.findById(tripId).orElseThrow();
+
+                assertEquals(TripStatus.DRIVER_ASSIGNED, unchangedTrip.getStatus());
+
+                assertFalse(processedEventRepository.existsById(eventId));
+
+                assertEquals(
+                                0,
+                                outboxEventRepository.findAll().stream()
+                                                .filter(outbox -> outbox.getEventType().equals("TRIP_CANCELLED"))
+                                                .count());
+        }
+
+        @Test
+        void driverCancellation_duplicateEvent_shouldCreateOnlyOneCancellationOutbox() {
+
+                TripResponse created = createTrip();
+
+                UUID tripId = created.id();
+                UUID driverId = UUID.randomUUID();
+                UUID eventId = UUID.randomUUID();
+
+                Trip trip = tripRepository.findById(tripId).orElseThrow();
+                trip.setDriverId(driverId);
+                trip.setStatus(TripStatus.DRIVER_ASSIGNED);
+                tripRepository.saveAndFlush(trip);
+
+                DriverTripCancellationRequestedEvent event = new DriverTripCancellationRequestedEvent(
+                                eventId,
+                                tripId,
+                                driverId,
+                                "VEHICLE_ISSUE",
+                                "Vehicle issue",
+                                Instant.now());
+
+                tripService.handleDriverTripCancellationRequested(event);
+                tripService.handleDriverTripCancellationRequested(event);
+
+                assertTrue(processedEventRepository.existsById(eventId));
+
+                assertEquals(
+                                1,
+                                outboxEventRepository.findAll().stream()
+                                                .filter(outbox -> outbox.getEventType().equals("TRIP_CANCELLED"))
+                                                .count());
+        }
+
+        @Test
+        void driverCancellationAndTripStart_shouldAllowOnlyOneValidOutcome()
+                        throws Exception {
+
+                TripResponse created = createTrip();
+
+                UUID tripId = created.id();
+                UUID driverId = UUID.randomUUID();
+                UUID eventId = UUID.randomUUID();
+
+                Trip trip = tripRepository.findById(tripId).orElseThrow();
+                trip.setDriverId(driverId);
+                trip.setStatus(TripStatus.DRIVER_ARRIVED);
+                tripRepository.saveAndFlush(trip);
+
+                DriverTripCancellationRequestedEvent cancellationEvent = new DriverTripCancellationRequestedEvent(
+                                eventId,
+                                tripId,
+                                driverId,
+                                "VEHICLE_ISSUE",
+                                "Vehicle issue",
+                                Instant.now());
+
+                DriverTripStartedEvent startedEvent = new DriverTripStartedEvent(
+                                UUID.randomUUID(),
+                                tripId,
+                                driverId,
+                                Instant.now());
+
+                Throwable[] outcomes = runConcurrently(
+                                () -> tripService.handleDriverTripCancellationRequested(
+                                                cancellationEvent),
+                                () -> tripService.handleDriverTripStarted(startedEvent));
+
+                assertAllowedConcurrencyOutcome(outcomes[0]);
+                assertAllowedConcurrencyOutcome(outcomes[1]);
+
+                Trip finalTrip = tripRepository.findById(tripId).orElseThrow();
+
+                assertTrue(
+                                finalTrip.getStatus() == TripStatus.CANCELLED
+                                                || finalTrip.getStatus() == TripStatus.TRIP_STARTED);
+
+                long cancellationOutboxCount = outboxEventRepository.findAll()
+                                .stream()
+                                .filter(outbox -> outbox.getEventType().equals("TRIP_CANCELLED"))
+                                .count();
+
+                if (finalTrip.getStatus() == TripStatus.CANCELLED) {
+                        assertEquals(1, cancellationOutboxCount);
+                } else {
+                        assertEquals(0, cancellationOutboxCount);
+                }
         }
 
         private Throwable[] runConcurrently(

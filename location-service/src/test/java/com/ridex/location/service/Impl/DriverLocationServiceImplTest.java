@@ -12,7 +12,7 @@ import com.ridex.location.websocket.ActiveTripLocationSubscriptionRegistry;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-
+import org.mockito.InOrder;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
@@ -573,27 +573,43 @@ class DriverLocationServiceImplTest {
         @Test
         void handleTripCancelled_revokesTripSubscriptionsAndStoresMarker() {
                 UUID tripId = UUID.randomUUID();
-                UUID riderId = UUID.randomUUID();
                 UUID eventId = UUID.randomUUID();
-                Instant cancelledAt = Instant.now();
 
                 TripCancelledEvent event = new TripCancelledEvent(
-                                eventId, tripId, riderId, driverId, cancelledAt);
+                                eventId,
+                                tripId,
+                                UUID.randomUUID(),
+                                driverId,
+                                Instant.now());
 
-                when(valueOperations.setIfAbsent(
-                                eq("ridex:processed-events:trip-cancelled:" + eventId),
-                                eq("1"),
-                                any(Duration.class)))
-                                .thenReturn(true);
+                String processedEventKey = "ridex:processed-events:trip-cancelled:" + eventId;
+
+                String cancelledTripKey = "ridex:trips:cancelled:" + tripId;
+
+                when(valueOperations.get(processedEventKey))
+                                .thenReturn(null);
 
                 service.handleTripCancelled(event);
 
-                verify(subscriptionRegistry).revokeTrip(tripId, "TRIP_CANCELLED");
+                InOrder inOrder = inOrder(valueOperations, subscriptionRegistry);
 
-                verify(valueOperations).set(
-                                "ridex:trips:cancelled:" + tripId,
+                inOrder.verify(valueOperations).get(processedEventKey);
+
+                inOrder.verify(valueOperations).set(
+                                cancelledTripKey,
                                 "1",
                                 Duration.ofDays(30));
+
+                inOrder.verify(subscriptionRegistry).revokeTrip(
+                                tripId,
+                                "TRIP_CANCELLED");
+
+                inOrder.verify(valueOperations).set(
+                                processedEventKey,
+                                "1",
+                                Duration.ofDays(7));
+
+                verifyNoMoreInteractions(subscriptionRegistry);
         }
 
         @Test
@@ -608,23 +624,26 @@ class DriverLocationServiceImplTest {
                                 driverId,
                                 Instant.now());
 
-                when(valueOperations.setIfAbsent(
-                                eq("ridex:processed-events:trip-cancelled:" + eventId),
-                                eq("1"),
-                                any(Duration.class)))
-                                .thenReturn(false);
+                String processedEventKey = "ridex:processed-events:trip-cancelled:" + eventId;
+
+                when(valueOperations.get(processedEventKey))
+                                .thenReturn("1");
 
                 service.handleTripCancelled(event);
 
-                verifyNoInteractions(subscriptionRegistry);
+                verify(valueOperations).get(processedEventKey);
+
                 verify(valueOperations, never()).set(
-                                eq("ridex:trips:cancelled:" + tripId),
+                                anyString(),
                                 anyString(),
                                 any(Duration.class));
+
+                verifyNoInteractions(subscriptionRegistry);
         }
 
         @Test
-        void handleTripCancelled_clearsEventClaimWhenProcessingFails() {
+        void handleTripCancelled_doesNotMarkEventProcessedWhenRevocationFails() {
+
                 UUID tripId = UUID.randomUUID();
                 UUID eventId = UUID.randomUUID();
 
@@ -635,22 +654,28 @@ class DriverLocationServiceImplTest {
                                 driverId,
                                 Instant.now());
 
-                String eventKey = "ridex:processed-events:trip-cancelled:" + eventId;
+                String processedEventKey = "ridex:processed-events:trip-cancelled:" + eventId;
 
-                when(valueOperations.setIfAbsent(
-                                eq(eventKey),
-                                eq("1"),
-                                any(Duration.class)))
-                                .thenReturn(true);
+                when(valueOperations.get(processedEventKey))
+                                .thenReturn(null);
 
                 doThrow(new RuntimeException("Revocation failed"))
                                 .when(subscriptionRegistry)
                                 .revokeTrip(tripId, "TRIP_CANCELLED");
 
-                assertThrows(RuntimeException.class,
+                assertThrows(
+                                RuntimeException.class,
                                 () -> service.handleTripCancelled(event));
 
-                verify(redis).delete(eventKey);
+                verify(valueOperations).set(
+                                "ridex:trips:cancelled:" + tripId,
+                                "1",
+                                Duration.ofDays(30));
+
+                verify(valueOperations, never()).set(
+                                eq(processedEventKey),
+                                anyString(),
+                                any(Duration.class));
         }
 
         @Test
@@ -686,5 +711,37 @@ class DriverLocationServiceImplTest {
                 assertThrows(
                                 IllegalArgumentException.class,
                                 () -> service.handleTripCancelled(event));
+        }
+
+        @Test
+        void handleTripCancelled_shouldNotRevokeSubscriptionsWhenMarkerWriteFails() {
+
+                UUID tripId = UUID.randomUUID();
+                UUID eventId = UUID.randomUUID();
+
+                TripCancelledEvent event = new TripCancelledEvent(
+                                eventId,
+                                tripId,
+                                UUID.randomUUID(),
+                                driverId,
+                                Instant.now());
+
+                String processedEventKey = "ridex:processed-events:trip-cancelled:" + eventId;
+
+                when(valueOperations.get(processedEventKey))
+                                .thenReturn(null);
+
+                doThrow(new RuntimeException("Redis unavailable"))
+                                .when(valueOperations)
+                                .set(
+                                                eq("ridex:trips:cancelled:" + tripId),
+                                                eq("1"),
+                                                any(Duration.class));
+
+                assertThrows(
+                                RuntimeException.class,
+                                () -> service.handleTripCancelled(event));
+
+                verifyNoInteractions(subscriptionRegistry);
         }
 }

@@ -13,3 +13,8 @@ eureka:
 security:
   internal-service:
     token: trip-service-test-internal-token-at-least-32-bytes
+
+ridex:
+    services:
+        pricing:
+            base-url: http://localhost:8087

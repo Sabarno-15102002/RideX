@@ -11,6 +11,7 @@ import com.ridex.trip.event.event.DriverMatchRequestedEvent;
 import com.ridex.trip.event.event.DriverRideAcceptedEvent;
 import com.ridex.trip.event.event.DriverRideExpiredEvent;
 import com.ridex.trip.event.event.DriverRideRejectedEvent;
+import com.ridex.trip.event.event.DriverTripCancellationRequestedEvent;
 import com.ridex.trip.event.event.DriverTripCompletedEvent;
 import com.ridex.trip.event.event.DriverTripStartedEvent;
 
@@ -40,5 +41,7 @@ public interface TripService {
         UUID userId,
         UUID tripId,
         CancelTripRequest request);
+
+    void handleDriverTripCancellationRequested(DriverTripCancellationRequestedEvent event);
 
 }

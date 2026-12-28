@@ -3,6 +3,7 @@ package com.ridex.trip.entity;
 import java.time.Instant;
 import java.util.UUID;
 
+import com.ridex.trip.dto.CancellationActor;
 import com.ridex.trip.dto.CancellationReason;
 import com.ridex.trip.dto.TripStatus;
 
@@ -90,6 +91,10 @@ public class Trip {
 
     @Column(name = "cancellation_description", length = 500)
     private String cancellationDescription;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cancellation_actor", length = 20)
+    private CancellationActor cancellationActor;
 
     @Version
     @Column(nullable = false)

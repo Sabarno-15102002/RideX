@@ -7,6 +7,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.Cache;
@@ -31,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringJUnitConfig(classes = RedisCacheIntegrationTest.TestConfig.class)
 @Testcontainers
 @Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(value = "RIDEX_REDIS_INTEGRATION_TESTS", mode = ResourceAccessMode.READ_WRITE)
 class RedisCacheIntegrationTest {
 
     @Container
@@ -47,8 +50,7 @@ class RedisCacheIntegrationTest {
 
     @Configuration
     @Import({
-            CacheConfig.class,
-            TripCacheErrorHandler.class
+            CacheConfig.class
     })
     static class TestConfig {
 
@@ -63,9 +65,51 @@ class RedisCacheIntegrationTest {
         CacheProbe cacheProbeService() {
             return new CacheProbeService();
         }
+
+        @Bean
+        TripCacheErrorHandler tripCacheErrorHandler() {
+            return new TripCacheErrorHandler() {
+
+                private final FailFastTripCacheErrorHandler delegate = new FailFastTripCacheErrorHandler();
+
+                @Override
+                public void handleCacheGetError(
+                        RuntimeException exception,
+                        Cache cache,
+                        Object key) {
+                    delegate.handleCacheGetError(exception, cache, key);
+                }
+
+                @Override
+                public void handleCachePutError(
+                        RuntimeException exception,
+                        Cache cache,
+                        Object key,
+                        Object value) {
+                    delegate.handleCachePutError(exception, cache, key, value);
+                }
+
+                @Override
+                public void handleCacheEvictError(
+                        RuntimeException exception,
+                        Cache cache,
+                        Object key) {
+                    delegate.handleCacheEvictError(exception, cache, key);
+                }
+
+                @Override
+                public void handleCacheClearError(
+                        RuntimeException exception,
+                        Cache cache) {
+                    delegate.handleCacheClearError(exception, cache);
+                }
+            };
+        }
     }
 
     public interface CacheProbe {
+
+        @Cacheable(cacheNames = "tripStatus", key = "#p0")
         String getTripStatus(String tripId);
 
         int getInvocationCount();
@@ -78,7 +122,6 @@ class RedisCacheIntegrationTest {
         private final AtomicInteger invocationCount = new AtomicInteger();
 
         @Override
-        @Cacheable(cacheNames = "tripStatus", key = "#p0")
         public String getTripStatus(String tripId) {
             invocationCount.incrementAndGet();
             return "DRIVER_ASSIGNED";
@@ -137,6 +180,14 @@ class RedisCacheIntegrationTest {
         String tripId = "trip-200";
 
         String first = cacheProbeService.getTripStatus(tripId);
+
+        Cache cache = cacheManager.getCache("tripStatus");
+
+        assertNotNull(cache);
+        assertNotNull(
+                cache.get(tripId),
+                "First invocation must populate Redis");
+
         String second = cacheProbeService.getTripStatus(tripId);
 
         assertEquals(first, second);

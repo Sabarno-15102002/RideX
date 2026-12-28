@@ -1,6 +1,5 @@
 package com.ridex.driver.service.Impl;
 
-import com.ridex.driver.entity.ProcessedEvent;
 import com.ridex.driver.event.TripCancelledEvent;
 import com.ridex.driver.repository.DriverRepository;
 import com.ridex.driver.repository.ProcessedEventRepository;
@@ -20,7 +19,6 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -174,5 +172,44 @@ class DriverTripCancelledHandlerTest {
                                 () -> tripService.handleTripCancelled(invalidEvent));
 
                 verifyNoInteractions(reservationService, processedEventRepository);
+        }
+
+        @Test
+        void handleTripCancelled_shouldNotReleaseReservationWhenEventHasNoDriver() {
+
+                TripCancelledEvent eventWithoutDriver = new TripCancelledEvent(
+                                eventId,
+                                tripId,
+                                riderId,
+                                null,
+                                Instant.now());
+
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
+
+                tripService.handleTripCancelled(eventWithoutDriver);
+
+                verify(reservationService, never())
+                                .releaseReservationForTripCancellation(any(), any());
+
+                verify(processedEventRepository).claimEvent(eventId);
+        }
+
+        @Test
+        void handleTripCancelled_shouldPropagateReservationOwnershipMismatch() {
+
+                when(processedEventRepository.claimEvent(eventId))
+                                .thenReturn(1);
+
+                doThrow(new IllegalStateException("Wrong driver"))
+                                .when(reservationService)
+                                .releaseReservationForTripCancellation(driverId, tripId);
+
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> tripService.handleTripCancelled(event));
+
+                verify(reservationService)
+                                .releaseReservationForTripCancellation(driverId, tripId);
         }
 }

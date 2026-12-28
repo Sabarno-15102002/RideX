@@ -25,6 +25,7 @@ public class OutboxPublisher {
     private static final String DRIVER_RIDE_STARTED_TOPIC = "driver.trip.started";
     private static final String DRIVER_RIDE_COMPLETED_TOPIC = "driver.trip.completed";
     private static final String DRIVER_APPLICATION_APPROVED_TOPIC = "driver.application.approved";
+    private static final String DRIVER_TRIP_CANCELLATION_REQUESTED_TOPIC = "driver.trip.cancellation.requested";
 
     private final OutboxEventRepository outboxEventRepository;
 
@@ -33,9 +34,7 @@ public class OutboxPublisher {
 
     public OutboxPublisher(
             OutboxEventRepository outboxEventRepository,
-            @Qualifier("outboxKafkaTemplate")
-            KafkaTemplate<String, String> kafkaTemplate
-    ) {
+            @Qualifier("outboxKafkaTemplate") KafkaTemplate<String, String> kafkaTemplate) {
         this.outboxEventRepository = outboxEventRepository;
         this.kafkaTemplate = kafkaTemplate;
     }
@@ -43,9 +42,8 @@ public class OutboxPublisher {
     @Scheduled(fixedDelayString = "${outbox.publisher.fixed-delay-ms:1000}")
     public void publishEvents() {
 
-        List<OutboxEvent> events =
-                outboxEventRepository
-                        .findTop100ByPublishedAtIsNullOrderByCreatedAtAsc();
+        List<OutboxEvent> events = outboxEventRepository
+                .findTop100ByPublishedAtIsNullOrderByCreatedAtAsc();
 
         for (OutboxEvent event : events) {
             publish(event);
@@ -64,7 +62,7 @@ public class OutboxPublisher {
             case "DRIVER_RIDE_ACCEPTED":
                 topic = DRIVER_RIDE_ACCEPTED_TOPIC;
                 break;
-            
+
             case "DRIVER_RIDE_REJECTED":
                 topic = DRIVER_RIDE_REJECTED_TOPIC;
                 break;
@@ -72,11 +70,11 @@ public class OutboxPublisher {
             case "DRIVER_RIDE_EXPIRED":
                 topic = DRIVER_RIDE_EXPIRED_TOPIC;
                 break;
-            
+
             case "DRIVER_ARRIVED":
                 topic = DRIVER_RIDE_ARRIVED_TOPIC;
                 break;
-            
+
             case "DRIVER_TRIP_STARTED":
                 topic = DRIVER_RIDE_STARTED_TOPIC;
                 break;
@@ -84,15 +82,18 @@ public class OutboxPublisher {
             case "DRIVER_TRIP_COMPLETED":
                 topic = DRIVER_RIDE_COMPLETED_TOPIC;
                 break;
-            
+
             case "DRIVER_APPLICATION_APPROVED":
                 topic = DRIVER_APPLICATION_APPROVED_TOPIC;
                 break;
-        
+
+            case "DRIVER_TRIP_CANCELLATION_REQUESTED":
+                topic = DRIVER_TRIP_CANCELLATION_REQUESTED_TOPIC;
+                break;
+
             default:
                 throw new IllegalArgumentException(
-                    "Unsupported outbox event type: " + eventType
-                );
+                        "Unsupported outbox event type: " + eventType);
         }
 
         try {
@@ -100,16 +101,14 @@ public class OutboxPublisher {
                     .send(
                             topic,
                             event.getAggregateId().toString(),
-                            event.getPayload()
-                    )
+                            event.getPayload())
                     .whenComplete((result, exception) -> {
 
                         if (exception != null) {
                             log.error(
                                     "Failed to publish outbox event: {}",
                                     event.getId(),
-                                    exception
-                            );
+                                    exception);
                             return;
                         }
 
@@ -120,8 +119,7 @@ public class OutboxPublisher {
             log.error(
                     "Failed to send outbox event: {}",
                     event.getId(),
-                    e
-            );
+                    e);
         }
     }
 
@@ -134,7 +132,6 @@ public class OutboxPublisher {
         log.info(
                 "Published outbox event for {}: {}",
                 event.getEventType(),
-                event.getId()
-        );
+                event.getId());
     }
 }

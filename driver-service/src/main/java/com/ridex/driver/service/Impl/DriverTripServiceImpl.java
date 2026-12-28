@@ -7,9 +7,11 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ridex.driver.dto.request.CancelDriverTripRequest;
 import com.ridex.driver.entity.Driver;
 import com.ridex.driver.entity.DriverReservation;
 import com.ridex.driver.event.DriverArrivedEvent;
+import com.ridex.driver.event.DriverTripCancellationRequestedEvent;
 import com.ridex.driver.event.DriverTripCompletedEvent;
 import com.ridex.driver.event.DriverTripStartedEvent;
 import com.ridex.driver.event.TripCancelledEvent;
@@ -58,6 +60,42 @@ public class DriverTripServiceImpl implements DriverTripService {
                 reservationService.releaseReservation(
                                 driver.getId(),
                                 tripId);
+        }
+
+        @Override
+        @Transactional
+        public void cancelTrip(UUID userId, UUID tripId, CancelDriverTripRequest request) {
+
+                Driver driver = driverRepository.findByUserId(userId)
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Driver not found"));
+
+                DriverReservation reservation = reservationService.findDriverReservation(tripId);
+
+                if (!reservation.getDriverId().equals(driver.getId())) {
+                        throw new TripStateException(
+                                        "Driver does not own this trip");
+                }
+
+                if (reservation.getStatus() != ReservationStatus.ACCEPTED) {
+                        throw new TripStateException(
+                                        "Only an accepted trip can be cancelled by the driver");
+                }
+
+                if (driver.getStatus() != DriverStatus.ON_TRIP) {
+                        throw new TripStateException(
+                                        "Driver is not assigned to an active trip");
+                }
+
+                DriverTripCancellationRequestedEvent event = new DriverTripCancellationRequestedEvent(
+                                UUID.randomUUID(),
+                                tripId,
+                                driver.getId(),
+                                request.reason(),
+                                request.description(),
+                                Instant.now());
+
+                outboxEventService.saveDriverTripCancellationRequestedEvent(event);
         }
 
         @Override

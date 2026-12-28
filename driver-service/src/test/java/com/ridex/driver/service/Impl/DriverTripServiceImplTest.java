@@ -2,13 +2,17 @@
 package com.ridex.driver.service.Impl;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import java.util.Optional;
 import java.util.UUID;
 
+import com.ridex.driver.dto.CancellationReason;
+import com.ridex.driver.dto.request.CancelDriverTripRequest;
 import com.ridex.driver.entity.Driver;
 import com.ridex.driver.entity.DriverReservation;
+import com.ridex.driver.event.DriverTripCancellationRequestedEvent;
 import com.ridex.driver.exception.ResourceNotFoundException;
 import com.ridex.driver.exception.TripStateException;
 import com.ridex.driver.repository.DriverRepository;
@@ -21,6 +25,7 @@ import com.ridex.driver.utilities.ReservationStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -297,4 +302,148 @@ class DriverTripServiceImplTest {
                                 TripStateException.class,
                                 () -> tripService.completeTrip(userId, tripId));
         }
+
+        @Test
+        void cancelTrip_shouldPublishCancellationRequestForAcceptedTrip() {
+                when(driverRepository.findByUserId(userId))
+                                .thenReturn(Optional.of(driver));
+
+                when(reservationService.findDriverReservation(tripId))
+                                .thenReturn(reservation);
+
+                CancelDriverTripRequest request = new CancelDriverTripRequest(
+                                CancellationReason.VEHICLE_ISSUE,
+                                "Vehicle has a mechanical issue");
+
+                tripService.cancelTrip(userId, tripId, request);
+
+                ArgumentCaptor<DriverTripCancellationRequestedEvent> captor = ArgumentCaptor.forClass(
+                                DriverTripCancellationRequestedEvent.class);
+
+                verify(outboxEventService)
+                                .saveDriverTripCancellationRequestedEvent(captor.capture());
+
+                DriverTripCancellationRequestedEvent event = captor.getValue();
+
+                assertNotNull(event.eventId());
+                assertEquals(tripId, event.tripId());
+                assertEquals(driverId, event.driverId());
+                assertEquals(CancellationReason.VEHICLE_ISSUE, event.reason());
+                assertEquals("Vehicle has a mechanical issue", event.description());
+                assertNotNull(event.requestedAt());
+
+                // Driver must remain ON_TRIP until Trip Service confirms cancellation.
+                assertEquals(DriverStatus.ON_TRIP, driver.getStatus());
+
+                // Do not release the reservation before confirmation.
+                verify(reservationService, never())
+                                .releaseReservationForTripCancellation(any(), any());
+        }
+
+        @Test
+        void cancelTrip_shouldRejectWhenDriverDoesNotExist() {
+                when(driverRepository.findByUserId(userId))
+                                .thenReturn(Optional.empty());
+
+                CancelDriverTripRequest request = new CancelDriverTripRequest(
+                                CancellationReason.VEHICLE_ISSUE,
+                                "Vehicle issue");
+
+                assertThrows(
+                                ResourceNotFoundException.class,
+                                () -> tripService.cancelTrip(userId, tripId, request));
+
+                verifyNoInteractions(reservationService);
+                verifyNoInteractions(outboxEventService);
+        }
+
+        @Test
+        void cancelTrip_shouldRejectWhenTripBelongsToAnotherDriver() {
+                reservation.setDriverId(UUID.randomUUID());
+
+                when(driverRepository.findByUserId(userId))
+                                .thenReturn(Optional.of(driver));
+
+                when(reservationService.findDriverReservation(tripId))
+                                .thenReturn(reservation);
+
+                CancelDriverTripRequest request = new CancelDriverTripRequest(
+                                CancellationReason.VEHICLE_ISSUE,
+                                "Vehicle issue");
+
+                assertThrows(
+                                TripStateException.class,
+                                () -> tripService.cancelTrip(userId, tripId, request));
+
+                verifyNoInteractions(outboxEventService);
+        }
+
+        @Test
+        void cancelTrip_shouldRejectWhenReservationIsNotAccepted() {
+                reservation.setStatus(ReservationStatus.ACTIVE);
+
+                when(driverRepository.findByUserId(userId))
+                                .thenReturn(Optional.of(driver));
+
+                when(reservationService.findDriverReservation(tripId))
+                                .thenReturn(reservation);
+
+                CancelDriverTripRequest request = new CancelDriverTripRequest(
+                                CancellationReason.VEHICLE_ISSUE,
+                                "Vehicle issue");
+
+                assertThrows(
+                                TripStateException.class,
+                                () -> tripService.cancelTrip(userId, tripId, request));
+
+                verifyNoInteractions(outboxEventService);
+        }
+
+        @Test
+        void cancelTrip_shouldRejectWhenDriverIsNotOnTrip() {
+                driver.setStatus(DriverStatus.AVAILABLE);
+
+                when(driverRepository.findByUserId(userId))
+                                .thenReturn(Optional.of(driver));
+
+                when(reservationService.findDriverReservation(tripId))
+                                .thenReturn(reservation);
+
+                CancelDriverTripRequest request = new CancelDriverTripRequest(
+                                CancellationReason.VEHICLE_ISSUE,
+                                "Vehicle issue");
+
+                assertThrows(
+                                TripStateException.class,
+                                () -> tripService.cancelTrip(userId, tripId, request));
+
+                verifyNoInteractions(outboxEventService);
+        }
+
+        @Test
+        void cancelTrip_shouldPropagateOutboxFailure() {
+                when(driverRepository.findByUserId(userId))
+                                .thenReturn(Optional.of(driver));
+
+                when(reservationService.findDriverReservation(tripId))
+                                .thenReturn(reservation);
+
+                CancelDriverTripRequest request = new CancelDriverTripRequest(
+                                CancellationReason.VEHICLE_ISSUE,
+                                "Vehicle issue");
+
+                doThrow(new RuntimeException("Outbox database unavailable"))
+                                .when(outboxEventService)
+                                .saveDriverTripCancellationRequestedEvent(any());
+
+                assertThrows(
+                                RuntimeException.class,
+                                () -> tripService.cancelTrip(userId, tripId, request));
+
+                assertEquals(DriverStatus.ON_TRIP, driver.getStatus());
+
+                verify(reservationService, never())
+                                .releaseReservationForTripCancellation(any(), any());
+        }
+
 }

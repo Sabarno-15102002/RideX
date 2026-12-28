@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.ridex.driver.config.SecurityUtils;
+import com.ridex.driver.dto.request.CancelDriverTripRequest;
 import com.ridex.driver.dto.request.UpdateDriverRequest;
 import com.ridex.driver.dto.request.UpdateDriverStatusRequest;
 import com.ridex.driver.dto.request.UpdateVehicleRequest;
@@ -136,5 +137,18 @@ public class DriverController {
                                 tripId);
 
                 return ResponseEntity.noContent().build();
+        }
+
+        @PostMapping("/me/trips/{tripId}/cancel")
+        public ResponseEntity<Void> cancelTrip(
+                        @PathVariable UUID tripId,
+                        @Valid @RequestBody CancelDriverTripRequest request) {
+
+                driverTripService.cancelTrip(
+                                SecurityUtils.getCurrentUserId(),
+                                tripId,
+                                request);
+
+                return ResponseEntity.accepted().build();
         }
 }

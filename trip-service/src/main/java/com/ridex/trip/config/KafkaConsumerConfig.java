@@ -20,6 +20,7 @@ import com.ridex.trip.event.event.DriverMatchRequestedEvent;
 import com.ridex.trip.event.event.DriverRideAcceptedEvent;
 import com.ridex.trip.event.event.DriverRideExpiredEvent;
 import com.ridex.trip.event.event.DriverRideRejectedEvent;
+import com.ridex.trip.event.event.DriverTripCancellationRequestedEvent;
 import com.ridex.trip.event.event.DriverTripCompletedEvent;
 import com.ridex.trip.event.event.DriverTripStartedEvent;
 import com.ridex.trip.event.event.PaymentCreatedEvent;
@@ -53,7 +54,7 @@ public class KafkaConsumerConfig {
                 config.put(
                                 ErrorHandlingDeserializer.KEY_DESERIALIZER_CLASS,
                                 StringDeserializer.class);
-                                
+
                 config.put(
                                 ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS,
                                 JsonDeserializer.class);
@@ -223,6 +224,18 @@ public class KafkaConsumerConfig {
         }
 
         @Bean
+        public ConsumerFactory<String, DriverTripCancellationRequestedEvent> driverTripCancellationRequestedConsumerFactory() {
+
+                Map<String, Object> config = consumerProperties();
+
+                config.put(
+                                JsonDeserializer.VALUE_DEFAULT_TYPE,
+                                DriverTripCancellationRequestedEvent.class);
+
+                return new DefaultKafkaConsumerFactory<>(config);
+        }
+
+        @Bean
         public ConcurrentKafkaListenerContainerFactory<String, RiderCreatedEvent> riderCreatedKafkaListenerContainerFactory(
                         ConsumerFactory<String, RiderCreatedEvent> consumerFactory,
                         DefaultErrorHandler errorHandler) {
@@ -273,7 +286,7 @@ public class KafkaConsumerConfig {
                 factory.setConsumerFactory(consumerFactory);
                 factory.setCommonErrorHandler(errorHandler);
                 enableObservation(factory);
-                
+
                 return factory;
         }
 
@@ -381,6 +394,20 @@ public class KafkaConsumerConfig {
                         DefaultErrorHandler errorHandler) {
 
                 ConcurrentKafkaListenerContainerFactory<String, PaymentCreatedEvent> factory = new ConcurrentKafkaListenerContainerFactory<>();
+
+                factory.setConsumerFactory(consumerFactory);
+                factory.setCommonErrorHandler(errorHandler);
+                enableObservation(factory);
+
+                return factory;
+        }
+
+        @Bean
+        public ConcurrentKafkaListenerContainerFactory<String, DriverTripCancellationRequestedEvent> driverTripCancellationRequestedKafkaListenerContainerFactory(
+                        ConsumerFactory<String, DriverTripCancellationRequestedEvent> consumerFactory,
+                        DefaultErrorHandler errorHandler) {
+
+                ConcurrentKafkaListenerContainerFactory<String, DriverTripCancellationRequestedEvent> factory = new ConcurrentKafkaListenerContainerFactory<>();
 
                 factory.setConsumerFactory(consumerFactory);
                 factory.setCommonErrorHandler(errorHandler);

@@ -453,7 +453,7 @@ class DriverReservationServiceImplTest {
                                 ReservationStatus.ACTIVE,
                                 Instant.now().minusSeconds(10));
 
-                when(reservationRepository.findExpiredReservations(
+                when(reservationRepository.findExpiredReservationsForUpdate(
                                 eq(ReservationStatus.ACTIVE),
                                 any(Instant.class),
                                 any())).thenReturn(List.of(first, second));
@@ -473,7 +473,7 @@ class DriverReservationServiceImplTest {
 
         @Test
         void expireReservations_shouldDoNothingWhenNoExpiredReservationsExist() {
-                when(reservationRepository.findExpiredReservations(
+                when(reservationRepository.findExpiredReservationsForUpdate(
                                 eq(ReservationStatus.ACTIVE),
                                 any(Instant.class),
                                 any())).thenReturn(List.of());
